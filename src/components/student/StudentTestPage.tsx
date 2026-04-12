@@ -362,11 +362,12 @@ export default function StudentTestPage() {
 
   // Auto-start camera when test begins
   useEffect(() => {
-    if (currentTest && user) {
+    if (currentTest && user && !submittedRef.current) {
       startCamera();
       // Auto-start screen share
       startScreenShare();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTest?.id]);
 
   // ===== Timer =====
@@ -412,9 +413,9 @@ export default function StudentTestPage() {
 
   useEffect(() => {
     if (timeRemaining === 0 && !isAutoSubmitted && currentTest && !submittedRef.current) {
-      submittedRef.current = true;
       setIsAutoSubmitted(true);
       toast.error("Time is up! Your test is being auto-submitted...");
+      // Call handleSubmitTest directly - it will set submittedRef
       handleSubmitTest(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

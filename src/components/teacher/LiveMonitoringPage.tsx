@@ -368,6 +368,7 @@ export default function LiveMonitoringPage() {
     goBack,
     studentStatuses,
     setStudentStatuses,
+    addOrUpdateStudentStatus,
     updateStudentStatus,
     removeStudentStatus,
     violations,
@@ -409,7 +410,8 @@ export default function LiveMonitoringPage() {
   const socketRef = useRef<unknown>(null);
 
   // ── Determine data source (mock vs real) ───────────────────────
-  const hasRealData = studentStatuses.length > 0;
+  // When connected to socket, use real data. When not connected, show demo mock data.
+  const hasRealData = isConnected;
   const students = hasRealData ? studentStatuses : mockStudents;
   const violationList = hasRealData ? violations : mockViolations;
   const chatList = hasRealData ? chatMessages : mockChatMessages;
@@ -526,13 +528,7 @@ export default function LiveMonitoringPage() {
 
         socket.on("student-joined", (data: StudentStatus) => {
           if (!mounted) return;
-          // Only add if not already in list
-          const exists = useAppStore.getState().studentStatuses.find(
-            (s) => s.id === data.id
-          );
-          if (!exists) {
-            updateStudentStatus(data.id, data);
-          }
+          addOrUpdateStudentStatus(data);
           toast.success(`${data.name} joined the test`, {
             icon: <CheckCircle2 className="h-4 w-4 text-green-500" />,
           });

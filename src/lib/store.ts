@@ -55,6 +55,7 @@ interface AppState {
   // Monitoring
   studentStatuses: StudentStatus[];
   setStudentStatuses: (statuses: StudentStatus[]) => void;
+  addOrUpdateStudentStatus: (student: StudentStatus) => void;
   updateStudentStatus: (studentId: string, updates: Partial<StudentStatus>) => void;
   removeStudentStatus: (studentId: string) => void;
 
@@ -180,12 +181,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Monitoring
   studentStatuses: [],
   setStudentStatuses: (statuses) => set({ studentStatuses: statuses }),
+  addOrUpdateStudentStatus: (student) =>
+    set((state) => {
+      const exists = state.studentStatuses.find((s) => s.id === student.id);
+      if (exists) {
+        return {
+          studentStatuses: state.studentStatuses.map((s) =>
+            s.id === student.id ? { ...s, ...student } : s
+          ),
+        };
+      }
+      return { studentStatuses: [...state.studentStatuses, student] };
+    }),
   updateStudentStatus: (studentId, updates) =>
-    set((state) => ({
-      studentStatuses: state.studentStatuses.map((s) =>
-        s.id === studentId ? { ...s, ...updates } : s
-      ),
-    })),
+    set((state) => {
+      const exists = state.studentStatuses.find((s) => s.id === studentId);
+      if (!exists) {
+        // Add new student with defaults
+        return {
+          studentStatuses: [
+            ...state.studentStatuses,
+            { id: studentId, name: "Unknown", email: "", status: "online", currentQuestion: 0, totalQuestions: 1, violations: 0, joinedAt: new Date().toISOString(), timeRemaining: 0, ...updates } as StudentStatus,
+          ],
+        };
+      }
+      return {
+        studentStatuses: state.studentStatuses.map((s) =>
+          s.id === studentId ? { ...s, ...updates } : s
+        ),
+      };
+    }),
   removeStudentStatus: (studentId) =>
     set((state) => ({
       studentStatuses: state.studentStatuses.filter((s) => s.id !== studentId),

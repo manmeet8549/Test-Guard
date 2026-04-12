@@ -24,6 +24,8 @@ interface ConnectedStudent {
   totalQuestions: number;
   violations: number;
   joinedAt: string;
+  timeRemaining: number;
+  status: "online" | "away" | "flagged" | "submitted";
   isStreaming: boolean;
   isScreenSharing: boolean;
 }
@@ -51,6 +53,28 @@ const studentSockets = new Map<string, string>(); // studentId -> socketId
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
+// ===== Helper: Convert ConnectedStudent to StudentStatus (client format) =====
+function toStudentStatus(s: ConnectedStudent) {
+  return {
+    id: s.id,
+    name: s.name,
+    email: s.email,
+    status: s.status,
+    currentQuestion: s.currentQuestion,
+    totalQuestions: s.totalQuestions,
+    violations: s.violations,
+    joinedAt: s.joinedAt,
+    timeRemaining: s.timeRemaining,
+  };
+}
+
+// ===== Helper: Get students for a test room as StudentStatus[] =====
+function getStudentStatuses(testId: string) {
+  return Array.from(connectedStudents.values())
+    .filter((s) => s.testId === testId)
+    .map(toStudentStatus);
+}
+
 io.on("connection", (socket) => {
   console.log(`[TestGuard] Connected: ${socket.id}`);
 
@@ -70,13 +94,11 @@ io.on("connection", (socket) => {
 
     teacherSessions.set(socket.id, { id: teacherId, socketId: socket.id, testId });
 
-    // Send current student list to teacher
-    const students = Array.from(connectedStudents.values()).filter(
-      (s) => s.testId === testId
-    );
-    socket.emit("student-list", { students });
+    // Send current student list as flat array (StudentStatus format)
+    const students = getStudentStatuses(testId);
+    socket.emit("student-list", students);
 
-    console.log(`[TestGuard] Teacher ${teacherId} joined room ${testId}`);
+    console.log(`[TestGuard] Teacher ${teacherId} joined room ${testId}. ${students.length} students online.`);
   });
 
   // ===== Student joins a test =====
@@ -105,6 +127,8 @@ io.on("connection", (socket) => {
         totalQuestions,
         violations: 0,
         joinedAt: new Date().toISOString(),
+        timeRemaining: 0,
+        status: "online",
         isStreaming: false,
         isScreenSharing: false,
       };
@@ -112,14 +136,12 @@ io.on("connection", (socket) => {
       connectedStudents.set(socket.id, student);
       studentSockets.set(studentId, socket.id);
 
-      // Notify teacher
-      const students = Array.from(connectedStudents.values()).filter(
-        (s) => s.testId === testId
-      );
-      io.to(testId).emit("student-list", { students });
-      io.to(testId).emit("student-joined", {
-        student: { id: studentId, name: studentName },
-      });
+      // Get ALL students for this test and emit as flat array
+      const allStudents = getStudentStatuses(testId);
+      io.to(testId).emit("student-list", allStudents);
+
+      // Emit student-joined with full StudentStatus (flat, not wrapped)
+      io.to(testId).emit("student-joined", toStudentStatus(student));
 
       console.log(`[TestGuard] Student ${studentName} joined test ${testId}`);
     }
@@ -131,7 +153,6 @@ io.on("connection", (socket) => {
     if (student) {
       student.isStreaming = true;
       console.log(`[TestGuard] Student ${student.name} started camera streaming`);
-      // Notify teacher that camera is now active
       io.to(data.testId).emit("student-camera-status", {
         studentId: data.studentId,
         isStreaming: true,
@@ -210,10 +231,9 @@ io.on("connection", (socket) => {
       const student = connectedStudents.get(socket.id);
       if (student) {
         student.currentQuestion = data.currentQuestion;
-        const roomStudents = Array.from(connectedStudents.values()).filter(
-          (s) => s.testId === student.testId
-        );
-        io.to(student.testId).emit("student-list", { students: roomStudents });
+        student.timeRemaining = data.timeRemaining;
+        const students = getStudentStatuses(student.testId);
+        io.to(student.testId).emit("student-list", students);
       }
     }
   );
@@ -231,15 +251,16 @@ io.on("connection", (socket) => {
       const student = connectedStudents.get(socket.id);
       if (student) {
         student.violations++;
-        const roomStudents = Array.from(connectedStudents.values()).filter(
-          (s) => s.testId === data.testId
-        );
+        if (student.violations >= 3) {
+          student.status = "flagged";
+        }
+        const students = getStudentStatuses(data.testId);
         io.to(data.testId).emit("violation-alert", {
           ...data,
           timestamp: new Date().toISOString(),
           totalViolations: student.violations,
         });
-        io.to(data.testId).emit("student-list", { students: roomStudents });
+        io.to(data.testId).emit("student-list", students);
       }
     }
   );
@@ -272,7 +293,6 @@ io.on("connection", (socket) => {
         // If sender is a student, send to the teacher in that room
         const student = connectedStudents.get(socket.id);
         if (student) {
-          // Student sending to teacher - find teachers in the test room
           const teachers = Array.from(teacherSessions.values()).filter(
             (t) => t.testId === data.testId
           );
@@ -288,7 +308,7 @@ io.on("connection", (socket) => {
           if (targetSocketId) {
             io.to(targetSocketId).emit("chat-message", message);
           }
-          // Also send to all teachers (for the teacher monitoring view)
+          // Also send to all teachers
           const otherTeachers = Array.from(teacherSessions.values()).filter(
             (t) => t.testId === data.testId && t.socketId !== socket.id
           );
@@ -308,16 +328,17 @@ io.on("connection", (socket) => {
       if (student) {
         student.isStreaming = false;
         student.isScreenSharing = false;
+        student.status = "submitted";
       }
       connectedStudents.delete(socket.id);
       studentSockets.delete(data.studentId);
-      const roomStudents = Array.from(connectedStudents.values()).filter(
-        (s) => s.testId === data.testId
-      );
+
+      // Emit updated student list
+      const students = getStudentStatuses(data.testId);
+      io.to(data.testId).emit("student-list", students);
       io.to(data.testId).emit("student-submitted", {
         studentId: data.studentId,
         studentName: data.studentName,
-        students: roomStudents,
       });
       // Notify about media stop
       io.to(data.testId).emit("student-camera-status", {
@@ -338,13 +359,11 @@ io.on("connection", (socket) => {
     if (student) {
       connectedStudents.delete(socket.id);
       studentSockets.delete(student.id);
-      const roomStudents = Array.from(connectedStudents.values()).filter(
-        (s) => s.testId === student.testId
-      );
+      const students = getStudentStatuses(student.testId);
+      io.to(student.testId).emit("student-list", students);
       io.to(student.testId).emit("student-left", {
         studentId: student.id,
         studentName: student.name,
-        students: roomStudents,
       });
       io.to(student.testId).emit("student-camera-status", {
         studentId: student.id,

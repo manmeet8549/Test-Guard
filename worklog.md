@@ -18,3 +18,30 @@ Stage Summary:
 - Teacher dashboard now has prominent "Monitor" button for active tests
 - Sidebar now includes "Live Monitor" navigation item
 - All changes pass lint with 0 errors
+---
+Task ID: 2
+Agent: Main
+Task: Fix live monitoring to show real student camera/screen feeds (not static placeholders)
+
+Work Log:
+- Investigated why teacher monitoring page always showed static mock data placeholders
+- Found ROOT CAUSE: Server emitted `student-list` as `{ students: [...] }` wrapper but client expected flat `StudentStatus[]` array. This made `studentStatuses.length` always `undefined` (not > 0), so `hasRealData` was always false
+- Found server emitted `student-joined` as `{ student: { id, name } }` but client expected full `StudentStatus` object
+- Found `ConnectedStudent` on server lacked `status` field that client's `StudentStatus` type requires
+- Fixed server: Changed all `student-list` emissions to send flat array of StudentStatus objects
+- Fixed server: Changed `student-joined` emission to send full StudentStatus (not wrapped)
+- Fixed server: Added `status: "online"` field to ConnectedStudent, and `timeRemaining` field
+- Fixed server: Added `toStudentStatus()` helper to properly convert ConnectedStudent to StudentStatus format
+- Fixed server: Auto-flag students when violations >= 3
+- Fixed Zustand store: Added `addOrUpdateStudentStatus()` action that adds if not found, updates if exists
+- Fixed Zustand store: Updated `updateStudentStatus()` to add new student with defaults if not found
+- Fixed LiveMonitoringPage: Changed `hasRealData` to use `isConnected` flag instead of checking `studentStatuses.length > 0`
+- Fixed LiveMonitoringPage: Updated `student-joined` handler to use `addOrUpdateStudentStatus` 
+- Fixed StudentTestPage: Fixed auto-submit bug where `submittedRef.current` was set BEFORE calling `handleSubmitTest`, causing immediate return
+
+Stage Summary:
+- Socket protocol mismatch fixed - server and client now use consistent data format
+- When teacher is connected to socket, real student data is used (no more mock data)
+- When not connected, "Demo Mode" is clearly shown with mock data
+- Auto-submit timer bug fixed - test now properly auto-submits when time reaches 0
+- 0 lint errors, 7 warnings (all unused eslint-disable directives)
