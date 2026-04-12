@@ -396,8 +396,9 @@ export default function LiveMonitoringPage() {
   const [screenRequests, setScreenRequests] = useState<Set<string>>(new Set());
 
   // ── Media frame state (live camera + screen) ───────────────────
-  const [cameraFrames, setCameraFrames] = useState<Record<string, string>>({});
-  const [screenFrames, setScreenFrames] = useState<Record<string, string>>({});
+  // Track which students have sent frames (one-time re-renders only)
+  const [activeCameraStudents, setActiveCameraStudents] = useState<Set<string>>(new Set());
+  const [activeScreenStudents, setActiveScreenStudents] = useState<Set<string>>(new Set());
   const [cameraStatus, setCameraStatus] = useState<Record<string, boolean>>({});
   const [screenStatus, setScreenStatus] = useState<Record<string, boolean>>({});
   const [showScreenView, setShowScreenView] = useState(false);
@@ -408,6 +409,12 @@ export default function LiveMonitoringPage() {
   const violationFeedRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<unknown>(null);
+  // Direct DOM refs for frame images (avoids React re-renders on every frame)
+  const cameraImgRefs = useRef<Record<string, HTMLImageElement | null>>({});
+  const screenImgRefs = useRef<Record<string, HTMLImageElement | null>>({});
+  // Frame data stored in refs (never triggers re-render)
+  const cameraFramesRef = useRef<Record<string, string>>({});
+  const screenFramesRef = useRef<Record<string, string>>({});
 
   // ── Determine data source (mock vs real) ───────────────────────
   // When connected to socket, use real data. When not connected, show demo mock data.
@@ -564,13 +571,43 @@ export default function LiveMonitoringPage() {
           setUnreadCount((prev) => prev + 1);
         });
 
-        // Media frame events
+        // Media frame events — update DOM directly, no React re-render
         socket.on("media-frame", (data: { studentId: string; type: "camera" | "screen"; data: string; timestamp: number }) => {
           if (!mounted) return;
           if (data.type === "camera") {
-            setCameraFrames((prev) => ({ ...prev, [data.studentId]: data.data }));
+            cameraFramesRef.current[data.studentId] = data.data;
+            // Update grid img directly
+            const img = cameraImgRefs.current[data.studentId];
+            if (img) {
+              img.src = data.data;
+            }
+            // Also update screen view overlay PiP img if open
+            const pipImg = cameraImgRefs.current[`pip-${data.studentId}`];
+            if (pipImg) {
+              pipImg.src = data.data;
+            }
+            // If neither element exists yet, trigger one-time re-render to mount the img
+            if (!img && !pipImg) {
+              setActiveCameraStudents((prev) => {
+                if (prev.has(data.studentId)) return prev;
+                const next = new Set(prev);
+                next.add(data.studentId);
+                return next;
+              });
+            }
           } else if (data.type === "screen") {
-            setScreenFrames((prev) => ({ ...prev, [data.studentId]: data.data }));
+            screenFramesRef.current[data.studentId] = data.data;
+            const img = screenImgRefs.current[data.studentId];
+            if (img) {
+              img.src = data.data;
+            } else {
+              setActiveScreenStudents((prev) => {
+                if (prev.has(data.studentId)) return prev;
+                const next = new Set(prev);
+                next.add(data.studentId);
+                return next;
+              });
+            }
           }
         });
 
@@ -578,9 +615,12 @@ export default function LiveMonitoringPage() {
           if (!mounted) return;
           setCameraStatus((prev) => ({ ...prev, [data.studentId]: data.isStreaming }));
           if (!data.isStreaming) {
-            setCameraFrames((prev) => {
-              const next = { ...prev };
-              delete next[data.studentId];
+            delete cameraFramesRef.current[data.studentId];
+            const img = cameraImgRefs.current[data.studentId];
+            if (img) img.src = "";
+            setActiveCameraStudents((prev) => {
+              const next = new Set(prev);
+              next.delete(data.studentId);
               return next;
             });
           }
@@ -590,9 +630,12 @@ export default function LiveMonitoringPage() {
           if (!mounted) return;
           setScreenStatus((prev) => ({ ...prev, [data.studentId]: data.isScreenSharing }));
           if (!data.isScreenSharing) {
-            setScreenFrames((prev) => {
-              const next = { ...prev };
-              delete next[data.studentId];
+            delete screenFramesRef.current[data.studentId];
+            const img = screenImgRefs.current[data.studentId];
+            if (img) img.src = "";
+            setActiveScreenStudents((prev) => {
+              const next = new Set(prev);
+              next.delete(data.studentId);
               return next;
             });
           }
@@ -629,6 +672,20 @@ export default function LiveMonitoringPage() {
   const handleViewScreen = (studentId: string) => {
     setScreenViewStudent(studentId);
     setShowScreenView(true);
+    // Ensure screen img gets frame data if it already exists
+    requestAnimationFrame(() => {
+      const img = screenImgRefs.current[studentId];
+      if (img) {
+        const frameData = screenFramesRef.current[studentId];
+        if (frameData) img.src = frameData;
+      }
+      // Also set camera PiP frame
+      const pipImg = cameraImgRefs.current[`pip-${studentId}`];
+      if (pipImg) {
+        const camFrame = cameraFramesRef.current[studentId];
+        if (camFrame) pipImg.src = camFrame;
+      }
+    });
   };
 
   // Cleanup stale frames every 10s
@@ -794,37 +851,27 @@ export default function LiveMonitoringPage() {
 
       {/* Student list */}
       <ScrollArea className="flex-1 px-3">
-        <motion.div
-          className="space-y-1 pb-3"
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-        >
-          <AnimatePresence>
-            {filteredStudents.map((student) => {
-              const isSelected = selectedStudentId === student.id;
-              const cfg = statusConfig[student.status];
-              const avatarBg = getAvatarColor(student.name);
-              const isFlagged = flaggedStudents.has(student.id);
+        <div className="space-y-1 pb-3">
+          {filteredStudents.map((student) => {
+            const isSelected = selectedStudentId === student.id;
+            const cfg = statusConfig[student.status];
+            const avatarBg = getAvatarColor(student.name);
+            const isFlagged = flaggedStudents.has(student.id);
 
-              return (
-                <motion.div
-                  key={student.id}
-                  variants={itemVariants}
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -20, transition: { duration: 0.2 } }}
-                  onClick={() => handleSelectStudent(student.id)}
-                  className={`group relative flex items-center gap-2.5 rounded-lg p-2.5 cursor-pointer transition-all duration-200 ${
-                    isSelected
-                      ? "ring-2 shadow-sm"
-                      : "hover:bg-gray-50"
-                  }`}
-                  style={{
-                    backgroundColor: isSelected ? PRIMARY_LIGHT : "transparent",
-                    ringColor: isSelected ? PRIMARY : undefined,
-                  }}
-                >
+            return (
+              <div
+                key={student.id}
+                onClick={() => handleSelectStudent(student.id)}
+                className={`group relative flex items-center gap-2.5 rounded-lg p-2.5 cursor-pointer transition-colors duration-150 ${
+                  isSelected
+                    ? "ring-2 shadow-sm"
+                    : "hover:bg-gray-50"
+                }`}
+                style={{
+                  backgroundColor: isSelected ? PRIMARY_LIGHT : "transparent",
+                  ringColor: isSelected ? PRIMARY : undefined,
+                }}
+              >
                   {/* Avatar */}
                   <div className="relative flex-shrink-0">
                     <Avatar className="h-9 w-9">
@@ -916,11 +963,10 @@ export default function LiveMonitoringPage() {
                       }}
                     />
                   </div>
-                </motion.div>
+                </div>
               );
             })}
-          </AnimatePresence>
-        </motion.div>
+        </div>
       </ScrollArea>
     </div>
   );
@@ -1006,23 +1052,17 @@ export default function LiveMonitoringPage() {
 
       {/* Video grid */}
       <div className="flex-1 overflow-auto p-3" style={{ backgroundColor: "#0F172A" }}>
-        <motion.div
-          className={`grid ${videoGridCols} gap-3 h-full`}
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-        >
-          <AnimatePresence>
-            {filteredStudents.map((student) => {
-              const isSelected = selectedStudentId === student.id;
-              const cfg = statusConfig[student.status];
-              const avatarBg = getAvatarColor(student.name);
-              const isFlagged = flaggedStudents.has(student.id);
+        <div className={`grid ${videoGridCols} gap-3 h-full`}>
+          {filteredStudents.map((student) => {
+            const isSelected = selectedStudentId === student.id;
+            const cfg = statusConfig[student.status];
+            const avatarBg = getAvatarColor(student.name);
+            const isFlagged = flaggedStudents.has(student.id);
+            const hasCameraFrame = activeCameraStudents.has(student.id);
 
               return (
-                <motion.div
+                <div
                   key={student.id}
-                  variants={itemVariants}
                   className={`relative flex flex-col rounded-xl overflow-hidden ${
                     isSelected ? "ring-2 shadow-lg" : ""
                   }`}
@@ -1035,9 +1075,15 @@ export default function LiveMonitoringPage() {
                   {/* Video / Camera feed */}
                   <div className="relative flex-1 flex items-center justify-center min-h-[100px]">
                     {/* Live camera feed or placeholder */}
-                    {cameraFrames[student.id] ? (
+                    {hasCameraFrame ? (
                       <img
-                        src={cameraFrames[student.id]}
+                        ref={(el) => {
+                          cameraImgRefs.current[student.id] = el;
+                          if (el) {
+                            const frameData = cameraFramesRef.current[student.id];
+                            if (frameData && el.src !== frameData) el.src = frameData;
+                          }
+                        }}
                         alt={`${student.name} camera`}
                         className="absolute inset-0 w-full h-full object-cover"
                         style={{ transform: "scaleX(-1)" }}
@@ -1117,7 +1163,7 @@ export default function LiveMonitoringPage() {
                     )}
 
                     {/* Camera streaming indicator */}
-                    {cameraFrames[student.id] && (
+                    {hasCameraFrame && (
                       <div className="absolute top-2 left-1/2 -translate-x-1/2">
                         <Badge className="h-4 px-1.5 text-[8px] font-bold bg-green-500/80 text-white gap-0.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -1156,11 +1202,10 @@ export default function LiveMonitoringPage() {
                       Q {student.currentQuestion}/{student.totalQuestions}
                     </span>
                   </div>
-                </motion.div>
+                </div>
               );
             })}
-          </AnimatePresence>
-        </motion.div>
+        </div>
       </div>
 
       {/* Violation alerts feed */}
@@ -1473,34 +1518,19 @@ export default function LiveMonitoringPage() {
       {/* ── Desktop Layout ─────────────────────────────────────── */}
       <div className="hidden lg:flex h-full">
         {/* Left Panel – Student List (25%) */}
-        <motion.div
-          className="w-[25%] min-w-[260px] max-w-[340px]"
-          variants={slideInLeft}
-          initial="hidden"
-          animate="visible"
-        >
+        <div className="w-[25%] min-w-[260px] max-w-[340px]">
           <StudentListPanel />
-        </motion.div>
+        </div>
 
         {/* Center Panel – Video Grid (50%) */}
-        <motion.div
-          className="flex-1"
-          variants={itemVariants}
-          initial="hidden"
-          animate="visible"
-        >
+        <div className="flex-1">
           <VideoGridPanel />
-        </motion.div>
+        </div>
 
         {/* Right Panel – Chat (25%) */}
-        <motion.div
-          className="w-[25%] min-w-[260px] max-w-[340px]"
-          variants={slideInRight}
-          initial="hidden"
-          animate="visible"
-        >
+        <div className="w-[25%] min-w-[260px] max-w-[340px]">
           <ChatPanel />
-        </motion.div>
+        </div>
       </div>
 
       {/* ── Mobile Layout ──────────────────────────────────────── */}
@@ -1623,7 +1653,7 @@ export default function LiveMonitoringPage() {
                   <h2 className="text-sm font-semibold text-white">
                     Screen Share — {students.find((s) => s.id === screenViewStudent)?.name ?? "Student"}
                   </h2>
-                  {screenFrames[screenViewStudent] && (
+                  {activeScreenStudents.has(screenViewStudent) && (
                     <Badge className="h-5 px-2 text-[10px] font-bold bg-green-500/80 text-white gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                       LIVE
@@ -1631,7 +1661,7 @@ export default function LiveMonitoringPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  {cameraFrames[screenViewStudent] && (
+                  {activeCameraStudents.has(screenViewStudent) && (
                     <Badge className="h-5 px-2 text-[10px] font-medium bg-blue-500/20 text-blue-300 border border-blue-400/30 gap-1">
                       <Camera className="h-2.5 w-2.5" />
                       Camera Active
@@ -1651,9 +1681,15 @@ export default function LiveMonitoringPage() {
               {/* Content: Screen + Camera PiP */}
               <div className="relative w-full h-[calc(100%-52px)]">
                 {/* Main screen share view */}
-                {screenFrames[screenViewStudent] ? (
+                {activeScreenStudents.has(screenViewStudent) ? (
                   <img
-                    src={screenFrames[screenViewStudent]}
+                    ref={(el) => {
+                      screenImgRefs.current[screenViewStudent!] = el;
+                      if (el) {
+                        const frameData = screenFramesRef.current[screenViewStudent!];
+                        if (frameData && el.src !== frameData) el.src = frameData;
+                      }
+                    }}
                     alt={`${students.find((s) => s.id === screenViewStudent)?.name ?? "Student"} screen`}
                     className="w-full h-full object-contain"
                     style={{ backgroundColor: "#0F172A" }}
@@ -1669,10 +1705,16 @@ export default function LiveMonitoringPage() {
                 )}
 
                 {/* Camera Picture-in-Picture */}
-                {cameraFrames[screenViewStudent] && (
+                {activeCameraStudents.has(screenViewStudent) && (
                   <div className="absolute bottom-4 right-4 w-48 h-36 rounded-xl overflow-hidden border-2 border-white/20 shadow-xl">
                     <img
-                      src={cameraFrames[screenViewStudent]}
+                      ref={(el) => {
+                        cameraImgRefs.current[`pip-${screenViewStudent!}`] = el;
+                        if (el) {
+                          const frameData = cameraFramesRef.current[screenViewStudent!];
+                          if (frameData && el.src !== frameData) el.src = frameData;
+                        }
+                      }}
                       alt="Camera feed"
                       className="w-full h-full object-cover"
                       style={{ transform: "scaleX(-1)" }}
