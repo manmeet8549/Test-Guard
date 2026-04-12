@@ -58,6 +58,7 @@ import {
   ChevronDown,
   FileText,
   Activity,
+  MonitorUp,
 } from "lucide-react";
 
 // ─── Color constants ─────────────────────────────────────────────
@@ -150,6 +151,7 @@ const mockActivities: Activity[] = [
 const navItems = [
   { label: "Dashboard", view: "teacher-dashboard" as const, icon: BarChart3 },
   { label: "Create Test", view: "teacher-create-test" as const, icon: Plus },
+  { label: "Live Monitor", view: "teacher-monitoring" as const, icon: MonitorUp },
   { label: "Results", view: "teacher-results" as const, icon: FileCheck },
   { label: "Settings", view: "settings" as const, icon: Settings },
 ];
@@ -193,7 +195,7 @@ interface StatCard {
 
 // ─── Main component ──────────────────────────────────────────────
 export default function TeacherDashboard() {
-  const { user, navigate, setUser } = useAppStore();
+  const { user, navigate, setUser, currentView } = useAppStore();
   const [tests, setTests] = useState<Test[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -358,7 +360,7 @@ export default function TeacherDashboard() {
       {/* Navigation */}
       <nav className="flex-1 space-y-1 px-3 py-4">
         {navItems.map((item) => {
-          const isActive = item.view === "teacher-dashboard";
+          const isActive = item.view === "teacher-dashboard" || (item.view === "teacher-monitoring" && currentView === "teacher-monitoring");
           return (
             <button
               key={item.view}
@@ -671,7 +673,7 @@ export default function TeacherDashboard() {
                     {!loading && filteredTests.length > 0 && (
                       <div className="space-y-2">
                         {/* Table header (desktop) */}
-                        <div className="hidden lg:grid lg:grid-cols-[1fr_120px_100px_80px_120px_40px] gap-3 px-4 pb-2 text-xs font-medium uppercase tracking-wider text-gray-500">
+                        <div className="hidden lg:grid lg:grid-cols-[1fr_120px_100px_80px_130px_40px] gap-3 px-4 pb-2 text-xs font-medium uppercase tracking-wider text-gray-500">
                           <span>Test</span>
                           <span>Subject</span>
                           <span>Room Code</span>
@@ -691,7 +693,7 @@ export default function TeacherDashboard() {
                               className="group relative rounded-lg border border-gray-100 bg-white p-4 transition-all duration-200 hover:border-gray-200 hover:shadow-sm"
                             >
                               {/* Desktop layout */}
-                              <div className="hidden lg:grid lg:grid-cols-[1fr_120px_100px_80px_120px_40px] lg:items-center gap-3">
+                              <div className="hidden lg:grid lg:grid-cols-[1fr_120px_100px_80px_130px_40px] lg:items-center gap-3">
                                 <div className="min-w-0">
                                   <p className="truncate text-sm font-semibold text-gray-900">
                                     {test.title}
@@ -719,7 +721,23 @@ export default function TeacherDashboard() {
                                   <Users className="h-3.5 w-3.5" />
                                   {test._count?.submissions ?? 0}
                                 </div>
-                                <DropdownMenu>
+                                <div className="flex items-center gap-1">
+                                  {test.status === "active" && (
+                                    <Button
+                                      size="sm"
+                                      className="h-7 gap-1 text-[11px] text-white"
+                                      style={{ backgroundColor: "#16A34A" }}
+                                      onClick={() =>
+                                        navigate("teacher-monitoring", {
+                                          testId: test.id,
+                                        })
+                                      }
+                                    >
+                                      <MonitorUp className="h-3 w-3" />
+                                      Monitor
+                                    </Button>
+                                  )}
+                                  <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
                                     <Button
                                       variant="ghost"
@@ -748,6 +766,19 @@ export default function TeacherDashboard() {
                                         Start Test
                                       </DropdownMenuItem>
                                     )}
+                                    {test.status === "active" && (
+                                      <DropdownMenuItem
+                                        onClick={() =>
+                                          navigate("teacher-monitoring", {
+                                            testId: test.id,
+                                          })
+                                        }
+                                        style={{ color: PRIMARY }}
+                                      >
+                                        <MonitorUp className="mr-2 h-4 w-4" />
+                                        Monitor Live
+                                      </DropdownMenuItem>
+                                    )}
                                     <DropdownMenuItem
                                       onClick={() =>
                                         navigate("teacher-edit-test", {
@@ -767,6 +798,7 @@ export default function TeacherDashboard() {
                                     </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
+                                </div>
                               </div>
 
                               {/* Mobile layout */}

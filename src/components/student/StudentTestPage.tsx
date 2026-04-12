@@ -125,6 +125,7 @@ export default function StudentTestPage() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [testStartTime] = useState(() => Date.now());
   const [isAutoSubmitted, setIsAutoSubmitted] = useState(false);
+  const submittedRef = useRef(false);
 
   // Camera / Screen share state
   const [cameraActive, setCameraActive] = useState(false);
@@ -370,7 +371,7 @@ export default function StudentTestPage() {
 
   // ===== Timer =====
   useEffect(() => {
-    if (!currentTest) return;
+    if (!currentTest || submittedRef.current) return;
 
     const savedTime = localStorage.getItem(
       `testguard_timer_${currentTest.id}`
@@ -383,13 +384,17 @@ export default function StudentTestPage() {
     }
 
     timerRef.current = setInterval(() => {
-      setTimeRemaining((prev: number) => {
-        if (prev <= 1) {
-          if (timerRef.current) clearInterval(timerRef.current);
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (submittedRef.current) {
+        if (timerRef.current) clearInterval(timerRef.current);
+        return;
+      }
+      const current = useAppStore.getState().timeRemaining;
+      if (current <= 1) {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setTimeRemaining(0);
+      } else {
+        setTimeRemaining(current - 1);
+      }
     }, 1000);
 
     return () => {
@@ -406,7 +411,8 @@ export default function StudentTestPage() {
   }, [timeRemaining, currentTest]);
 
   useEffect(() => {
-    if (timeRemaining === 0 && !isAutoSubmitted && currentTest) {
+    if (timeRemaining === 0 && !isAutoSubmitted && currentTest && !submittedRef.current) {
+      submittedRef.current = true;
       setIsAutoSubmitted(true);
       toast.error("Time is up! Your test is being auto-submitted...");
       handleSubmitTest(true);
@@ -417,6 +423,7 @@ export default function StudentTestPage() {
   // ===== Anti-Cheating: Tab Switch Detection =====
   useEffect(() => {
     const handleVisibilityChange = () => {
+      if (submittedRef.current) return;
       if (document.hidden) {
         const newCount = tabSwitchCount + 1;
         incrementTabSwitch();
@@ -440,6 +447,7 @@ export default function StudentTestPage() {
 
   // ===== Anti-Cheating: Fullscreen =====
   const requestFullscreen = useCallback(async () => {
+    if (submittedRef.current) return;
     try {
       const el = document.documentElement as HTMLElement & {
         requestFullscreen?: () => Promise<void>;
@@ -460,10 +468,11 @@ export default function StudentTestPage() {
     requestFullscreen();
 
     const handleFullscreenChange = () => {
+      if (submittedRef.current) return;
       if (!document.fullscreenElement) {
         setIsFullscreen(false);
         setTimeout(() => {
-          requestFullscreen();
+          if (!submittedRef.current) requestFullscreen();
         }, 500);
       } else {
         setIsFullscreen(true);
@@ -545,12 +554,19 @@ export default function StudentTestPage() {
   // ===== Submit Test =====
   const handleSubmitTest = useCallback(
     async (isAuto = false) => {
-      if (!currentTest || !user || isSubmitting) return;
+      if (!currentTest || !user || isSubmitting || submittedRef.current) return;
       if (!isAuto && !showSubmitDialog) {
         return;
       }
 
+      submittedRef.current = true;
       setIsSubmitting(true);
+
+      // Stop timer immediately
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
 
       try {
         const timeSpent = Math.floor((Date.now() - testStartTime) / 1000);
