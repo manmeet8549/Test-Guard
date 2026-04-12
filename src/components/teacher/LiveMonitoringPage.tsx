@@ -800,7 +800,7 @@ export default function LiveMonitoringPage() {
           initial="hidden"
           animate="visible"
         >
-          <AnimatePresence mode="popLayout">
+          <AnimatePresence>
             {filteredStudents.map((student) => {
               const isSelected = selectedStudentId === student.id;
               const cfg = statusConfig[student.status];
@@ -811,7 +811,6 @@ export default function LiveMonitoringPage() {
                 <motion.div
                   key={student.id}
                   variants={itemVariants}
-                  layout
                   initial={{ opacity: 0, x: -12 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -20, transition: { duration: 0.2 } }}
@@ -1013,7 +1012,7 @@ export default function LiveMonitoringPage() {
           initial="hidden"
           animate="visible"
         >
-          <AnimatePresence mode="popLayout">
+          <AnimatePresence>
             {filteredStudents.map((student) => {
               const isSelected = selectedStudentId === student.id;
               const cfg = statusConfig[student.status];
@@ -1024,8 +1023,7 @@ export default function LiveMonitoringPage() {
                 <motion.div
                   key={student.id}
                   variants={itemVariants}
-                  layout
-                  className={`relative flex flex-col rounded-xl overflow-hidden transition-all duration-300 ${
+                  className={`relative flex flex-col rounded-xl overflow-hidden ${
                     isSelected ? "ring-2 shadow-lg" : ""
                   }`}
                   style={{

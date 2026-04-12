@@ -136,8 +136,11 @@ export default function StudentTestPage() {
   // Refs
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  // Hidden video for canvas frame capture (always mounted, never visible)
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
+  // PiP video for student-facing camera preview display
+  const pipVideoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const screenCanvasRef = useRef<HTMLCanvasElement>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
@@ -238,10 +241,19 @@ export default function StudentTestPage() {
         audio: false,
       });
       cameraStreamRef.current = stream;
+      // Set srcObject on the hidden capture video for frame extraction
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
+      // Also set on the PiP display video so student can see themselves
+      // We use a setTimeout to let React render the PiP element first
       setCameraActive(true);
+ // Set PiP video srcObject after React has rendered the PiP element
+      setTimeout(() => {
+        if (pipVideoRef.current) {
+          pipVideoRef.current.srcObject = stream;
+        }
+      }, 100);
 
       // Notify server
       if (socketRef.current && user && currentTest) {
@@ -1026,8 +1038,8 @@ export default function StudentTestPage() {
       </div>
 
       {/* ===== Hidden video elements for capturing streams ===== */}
-      <video ref={videoRef} autoPlay playsInline muted className="hidden" />
-      <video ref={screenVideoRef} autoPlay playsInline muted className="hidden" />
+      <video ref={videoRef} autoPlay playsInline muted className="hidden" style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }} />
+      <video ref={screenVideoRef} autoPlay playsInline muted className="hidden" style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }} />
       <canvas ref={canvasRef} className="hidden" />
       <canvas ref={screenCanvasRef} className="hidden" />
 
@@ -1043,7 +1055,7 @@ export default function StudentTestPage() {
             <div className="relative rounded-xl overflow-hidden border-2 border-white shadow-2xl"
               style={{ width: 180, height: 135 }}>
               <video
-                ref={videoRef}
+                ref={pipVideoRef}
                 autoPlay
                 playsInline
                 muted
