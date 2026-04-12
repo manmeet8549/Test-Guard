@@ -37,6 +37,7 @@ import {
   Send,
   AlertTriangle,
   Monitor,
+  MonitorUp,
   Phone,
   Users,
   Filter,
@@ -51,6 +52,9 @@ import {
   CheckCircle2,
   AlertOctagon,
   ChevronRight,
+  Maximize2,
+  Minimize2,
+  WifiOff,
 } from "lucide-react";
 
 // ─── Color constants ─────────────────────────────────────────────
@@ -390,6 +394,15 @@ export default function LiveMonitoringPage() {
   const [isConnected, setIsConnected] = useState(false);
   const [screenRequests, setScreenRequests] = useState<Set<string>>(new Set());
 
+  // ── Media frame state (live camera + screen) ───────────────────
+  const [cameraFrames, setCameraFrames] = useState<Record<string, string>>({});
+  const [screenFrames, setScreenFrames] = useState<Record<string, string>>({});
+  const [cameraStatus, setCameraStatus] = useState<Record<string, boolean>>({});
+  const [screenStatus, setScreenStatus] = useState<Record<string, boolean>>({});
+  const [showScreenView, setShowScreenView] = useState(false);
+  const [screenViewStudent, setScreenViewStudent] = useState<string | null>(null);
+  const frameCleanupRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   // ── Refs ───────────────────────────────────────────────────────
   const violationFeedRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -555,6 +568,40 @@ export default function LiveMonitoringPage() {
           setUnreadCount((prev) => prev + 1);
         });
 
+        // Media frame events
+        socket.on("media-frame", (data: { studentId: string; type: "camera" | "screen"; data: string; timestamp: number }) => {
+          if (!mounted) return;
+          if (data.type === "camera") {
+            setCameraFrames((prev) => ({ ...prev, [data.studentId]: data.data }));
+          } else if (data.type === "screen") {
+            setScreenFrames((prev) => ({ ...prev, [data.studentId]: data.data }));
+          }
+        });
+
+        socket.on("student-camera-status", (data: { studentId: string; isStreaming: boolean }) => {
+          if (!mounted) return;
+          setCameraStatus((prev) => ({ ...prev, [data.studentId]: data.isStreaming }));
+          if (!data.isStreaming) {
+            setCameraFrames((prev) => {
+              const next = { ...prev };
+              delete next[data.studentId];
+              return next;
+            });
+          }
+        });
+
+        socket.on("student-screen-status", (data: { studentId: string; isScreenSharing: boolean }) => {
+          if (!mounted) return;
+          setScreenStatus((prev) => ({ ...prev, [data.studentId]: data.isScreenSharing }));
+          if (!data.isScreenSharing) {
+            setScreenFrames((prev) => {
+              const next = { ...prev };
+              delete next[data.studentId];
+              return next;
+            });
+          }
+        });
+
         socket.on("connect_error", (err: Error) => {
           console.error("Socket connection error:", err.message);
           setIsConnected(false);
@@ -582,6 +629,22 @@ export default function LiveMonitoringPage() {
     setSelectedStudentId(studentId === selectedStudentId ? null : studentId);
     setChatTargetId(studentId);
   };
+
+  const handleViewScreen = (studentId: string) => {
+    setScreenViewStudent(studentId);
+    setShowScreenView(true);
+  };
+
+  // Cleanup stale frames every 10s
+  useEffect(() => {
+    frameCleanupRef.current = setInterval(() => {
+      const now = Date.now();
+      // Frames are automatically replaced by new ones, but we can expire old ones
+    }, 10000);
+    return () => {
+      if (frameCleanupRef.current) clearInterval(frameCleanupRef.current);
+    };
+  }, []);
 
   const handleFlagStudent = (studentId: string, studentName: string) => {
     setFlaggedStudents((prev) => {
@@ -975,34 +1038,41 @@ export default function LiveMonitoringPage() {
                     boxShadow: isSelected ? `0 0 20px ${PRIMARY}40` : undefined,
                   }}
                 >
-                  {/* Video placeholder */}
+                  {/* Video / Camera feed */}
                   <div className="relative flex-1 flex items-center justify-center min-h-[100px]">
-                    {/* Background gradient based on status */}
-                    <div
-                      className="absolute inset-0 opacity-20"
-                      style={{
-                        background: `radial-gradient(circle at 50% 50%, ${avatarBg}, transparent 70%)`,
-                      }}
-                    />
-
-                    {/* Webcam placeholder */}
-                    <div className="relative flex flex-col items-center gap-2">
-                      <div
-                        className="flex h-16 w-16 items-center justify-center rounded-full border-2"
-                        style={{ borderColor: `${avatarBg}60`, backgroundColor: `${avatarBg}15` }}
-                      >
-                        <Camera
-                          className="h-6 w-6"
-                          style={{ color: avatarBg }}
+                    {/* Live camera feed or placeholder */}
+                    {cameraFrames[student.id] ? (
+                      <img
+                        src={cameraFrames[student.id]}
+                        alt={`${student.name} camera`}
+                        className="absolute inset-0 w-full h-full object-cover"
+                        style={{ transform: "scaleX(-1)" }}
+                      />
+                    ) : (
+                      <>
+                        <div
+                          className="absolute inset-0 opacity-20"
+                          style={{
+                            background: `radial-gradient(circle at 50% 50%, ${avatarBg}, transparent 70%)`,
+                          }}
                         />
-                      </div>
-                      <span
-                        className="text-lg font-bold"
-                        style={{ color: avatarBg }}
-                      >
-                        {getInitials(student.name)}
-                      </span>
-                    </div>
+                        <div className="relative flex flex-col items-center gap-2">
+                          <div
+                            className="flex h-16 w-16 items-center justify-center rounded-full border-2"
+                            style={{ borderColor: `${avatarBg}60`, backgroundColor: `${avatarBg}15` }}
+                          >
+                            {cameraStatus[student.id] === false ? (
+                              <WifiOff className="h-6 w-6" style={{ color: "#DC2626" }} />
+                            ) : (
+                              <Camera className="h-6 w-6" style={{ color: avatarBg }} />
+                            )}
+                          </div>
+                          <span className="text-lg font-bold" style={{ color: avatarBg }}>
+                            {getInitials(student.name)}
+                          </span>
+                        </div>
+                      </>
+                    )}
 
                     {/* Top-right status badge */}
                     <div className="absolute top-2 right-2">
@@ -1038,12 +1108,26 @@ export default function LiveMonitoringPage() {
                       </TooltipContent>
                     </Tooltip>
 
-                    {/* Screen share requested indicator */}
-                    {screenRequests.has(student.id) && (
-                      <div className="absolute bottom-2 left-2">
-                        <Badge className="h-5 px-1.5 text-[9px] font-medium bg-blue-500/20 text-blue-300 border border-blue-400/30 gap-1">
-                          <Monitor className="h-2.5 w-2.5" />
-                          Screen Req.
+                    {/* Screen share indicator */}
+                    {screenStatus[student.id] && (
+                      <button
+                        type="button"
+                        onClick={() => handleViewScreen(student.id)}
+                        className="absolute bottom-2 left-2"
+                      >
+                        <Badge className="h-5 px-1.5 text-[9px] font-medium bg-green-500/20 text-green-300 border border-green-400/30 gap-1 cursor-pointer hover:bg-green-500/30 transition-colors">
+                          <MonitorUp className="h-2.5 w-2.5" />
+                          View Screen
+                        </Badge>
+                      </button>
+                    )}
+
+                    {/* Camera streaming indicator */}
+                    {cameraFrames[student.id] && (
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2">
+                        <Badge className="h-4 px-1.5 text-[8px] font-bold bg-green-500/80 text-white gap-0.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                          LIVE
                         </Badge>
                       </div>
                     )}
@@ -1518,6 +1602,98 @@ export default function LiveMonitoringPage() {
           </SheetContent>
         </Sheet>
       </div>
+
+      {/* ── Screen Share View Overlay ───────────────────────────── */}
+      <AnimatePresence>
+        {showScreenView && screenViewStudent && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm"
+            onClick={() => setShowScreenView(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="relative w-[90vw] h-[85vh] max-w-[1400px] rounded-2xl overflow-hidden shadow-2xl"
+              style={{ backgroundColor: "#1E293B" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header bar */}
+              <div className="flex items-center justify-between px-5 py-3 border-b border-gray-700/50">
+                <div className="flex items-center gap-3">
+                  <MonitorUp className="h-5 w-5 text-green-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    Screen Share — {students.find((s) => s.id === screenViewStudent)?.name ?? "Student"}
+                  </h2>
+                  {screenFrames[screenViewStudent] && (
+                    <Badge className="h-5 px-2 text-[10px] font-bold bg-green-500/80 text-white gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                      LIVE
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {cameraFrames[screenViewStudent] && (
+                    <Badge className="h-5 px-2 text-[10px] font-medium bg-blue-500/20 text-blue-300 border border-blue-400/30 gap-1">
+                      <Camera className="h-2.5 w-2.5" />
+                      Camera Active
+                    </Badge>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-white/70 hover:text-white hover:bg-white/10"
+                    onClick={() => setShowScreenView(false)}
+                  >
+                    <X className="h-5 w-5" />
+                  </Button>
+                </div>
+              </div>
+
+              {/* Content: Screen + Camera PiP */}
+              <div className="relative w-full h-[calc(100%-52px)]">
+                {/* Main screen share view */}
+                {screenFrames[screenViewStudent] ? (
+                  <img
+                    src={screenFrames[screenViewStudent]}
+                    alt={`${students.find((s) => s.id === screenViewStudent)?.name ?? "Student"} screen`}
+                    className="w-full h-full object-contain"
+                    style={{ backgroundColor: "#0F172A" }}
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center" style={{ backgroundColor: "#0F172A" }}>
+                    <MonitorUp className="h-16 w-16 text-gray-600 mb-3" />
+                    <p className="text-sm text-gray-400">Waiting for screen share...</p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      The student may need to accept the screen share request
+                    </p>
+                  </div>
+                )}
+
+                {/* Camera Picture-in-Picture */}
+                {cameraFrames[screenViewStudent] && (
+                  <div className="absolute bottom-4 right-4 w-48 h-36 rounded-xl overflow-hidden border-2 border-white/20 shadow-xl">
+                    <img
+                      src={cameraFrames[screenViewStudent]}
+                      alt="Camera feed"
+                      className="w-full h-full object-cover"
+                      style={{ transform: "scaleX(-1)" }}
+                    />
+                    <div className="absolute bottom-0 left-0 right-0 px-2 py-1 bg-black/60 flex items-center gap-1">
+                      <Camera className="w-2.5 h-2.5 text-green-400" />
+                      <span className="text-[9px] text-white font-medium">Camera</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

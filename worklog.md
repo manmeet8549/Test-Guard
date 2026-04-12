@@ -129,3 +129,39 @@ Stage Summary:
 - Test accounts: teacher@testguard.com/teacher123, alice@university.edu/student123
 - Room codes: MATH101, PHYS201, CS301
 - 0 lint errors, 6 warnings only
+---
+Task ID: 13
+Agent: Main
+Task: Add live camera feed, screen recording, and real-time chat during test
+
+Work Log:
+- Updated mini-services/testguard-chat/index.ts with media frame relay (camera/screen)
+  - Added camera-start/camera-stop/screen-start/screen-stop events
+  - Added media-frame relay to teachers in test room
+  - Added student-camera-status and student-screen-status events
+  - Improved chat routing: student→teacher and teacher→student direct messaging
+  - Increased maxPayload to 10MB for media frames
+- Rewrote StudentTestPage.tsx with live proctoring features:
+  - Auto-starts camera (getUserMedia) and screen share (getDisplayMedia) when test begins
+  - Captures camera frames at 2fps and screen frames at 0.5fps via Canvas
+  - Sends frames as JPEG (compressed) via Socket.io media-frame event
+  - Shows camera PiP (picture-in-picture) overlay during test
+  - Status indicators in top bar: Camera On/Off, Screen On/Off, Connected/Reconnecting
+  - Full Socket.io chat integration with teacher (bidirectional messaging)
+  - Properly stops streams on test submission
+  - Handles screen share requests from teacher
+- Updated LiveMonitoringPage.tsx with live media display:
+  - Receives camera frames and displays them in video grid (replacing placeholders)
+  - Shows "LIVE" badge on active camera feeds
+  - Added "View Screen" button on students who are screen sharing
+  - Full-screen screen share overlay modal with camera PiP
+  - Camera status tracking (shows WifiOff icon when camera is disconnected)
+  - Screen status tracking per student
+  - All new socket events handled: media-frame, student-camera-status, student-screen-status
+
+Stage Summary:
+- Live camera streaming from student browser to teacher monitoring view
+- Screen recording/sharing from student to teacher via Socket.io frame relay
+- Real-time bidirectional chat between student and teacher during test
+- Camera PiP on student side, video grid + full-screen screen view on teacher side
+- 0 lint errors, 8 warnings (all eslint-disable related, harmless)

@@ -10,23 +10,23 @@ import {
   Send,
   MessageSquare,
   AlertTriangle,
-  AlertCircle,
   X,
   Check,
   Loader2,
-  Maximize,
-  Minimize,
+  Camera,
+  MonitorUp,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/store";
-import type { Question } from "@/lib/types";
+import type { Question, ChatMessage } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
-  DialogTrigger,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -112,7 +112,6 @@ export default function StudentTestPage() {
     incrementTabSwitch,
     setIsFullscreen,
     resetTestState,
-    chatMessages,
     addChatMessage,
     navigate,
   } = useAppStore();
@@ -123,12 +122,28 @@ export default function StudentTestPage() {
   const [showTabWarning, setShowTabWarning] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [testStartTime] = useState(() => Date.now());
   const [isAutoSubmitted, setIsAutoSubmitted] = useState(false);
+
+  // Camera / Screen share state
+  const [cameraActive, setCameraActive] = useState(false);
+  const [screenActive, setScreenActive] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [showPiP, setShowPiP] = useState(true);
 
   // Refs
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const screenCanvasRef = useRef<HTMLCanvasElement>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const cameraIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const screenIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const socketRef = useRef<unknown>(null);
 
   // Derived
   const questions: Question[] = currentTest?.questions || [];
@@ -138,7 +153,7 @@ export default function StudentTestPage() {
   const progressPercent = totalQuestions > 0 ? (answeredCount / totalQuestions) * 100 : 0;
   const isLastQuestion = currentQuestionIndex === totalQuestions - 1;
   const isFirstQuestion = currentQuestionIndex === 0;
-  const timeWarning = timeRemaining <= 300 && timeRemaining > 0; // < 5 min
+  const timeWarning = timeRemaining <= 300 && timeRemaining > 0;
   const tabLimit = currentTest?.tabLimit || 5;
 
   // ===== Redirect if no test =====
@@ -148,11 +163,215 @@ export default function StudentTestPage() {
     }
   }, [currentTest, viewParams, navigate]);
 
+  // ===== Initialize Socket.io for chat + media =====
+  useEffect(() => {
+    if (!currentTest || !user) return;
+    let mounted = true;
+
+    const initSocket = async () => {
+      try {
+        const socketIoClient = await import("socket.io-client");
+        const socket = socketIoClient.io("/?XTransformPort=3004", {
+          transports: ["websocket", "polling"],
+        });
+        socketRef.current = socket;
+
+        socket.on("connect", () => {
+          if (!mounted) return;
+          setSocketConnected(true);
+          socket.emit("student-join", {
+            testId: currentTest.id,
+            studentId: user.id,
+            studentName: user.name,
+            studentEmail: user.email,
+            totalQuestions: questions.length,
+          });
+        });
+
+        socket.on("disconnect", () => {
+          if (!mounted) return;
+          setSocketConnected(false);
+        });
+
+        socket.on("chat-message", (data: ChatMessage) => {
+          if (!mounted) return;
+          setChatMessages((prev) => [...prev, data]);
+        });
+
+        socket.on("screen-share-request", () => {
+          if (!mounted) return;
+          toast.info("Teacher has requested your screen share", {
+            description: "Please start sharing your screen if you haven't already.",
+            duration: 5000,
+          });
+          // Auto-start screen sharing on request
+          startScreenShare();
+        });
+
+        socket.on("connect_error", (err: Error) => {
+          console.error("Socket error:", err.message);
+          setSocketConnected(false);
+        });
+      } catch {
+        console.info("Socket.io not available, chat in local mode");
+      }
+    };
+
+    initSocket();
+
+    return () => {
+      mounted = false;
+      if (socketRef.current) {
+        const sock = socketRef.current as { disconnect: () => void };
+        sock.disconnect();
+        socketRef.current = null;
+      }
+    };
+  }, [currentTest?.id, user?.id]);
+
+  // ===== Start Camera =====
+  const startCamera = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240, facingMode: "user" },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+      setCameraActive(true);
+
+      // Notify server
+      if (socketRef.current && user && currentTest) {
+        const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+        sock.emit("camera-start", { studentId: user.id, testId: currentTest.id });
+      }
+
+      // Start sending frames every 500ms (2 fps)
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext("2d")!;
+
+      cameraIntervalRef.current = setInterval(() => {
+        if (!videoRef.current || !cameraStreamRef.current || !socketRef.current) return;
+        ctx.drawImage(videoRef.current, 0, 0, 320, 240);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.4);
+        const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+        sock.emit("media-frame", {
+          studentId: user?.id,
+          studentName: user?.name,
+          testId: currentTest?.id,
+          type: "camera",
+          data: dataUrl,
+          timestamp: Date.now(),
+        });
+      }, 500);
+
+      toast.success("Camera activated for proctoring");
+    } catch (err) {
+      console.error("Camera access denied:", err);
+      toast.error("Camera access denied. Proctoring requires camera access.");
+    }
+  }, [user, currentTest]);
+
+  // ===== Start Screen Share =====
+  const startScreenShare = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: 1280, height: 720, frameRate: 1 },
+        audio: false,
+      });
+      screenStreamRef.current = stream;
+      if (screenVideoRef.current) {
+        screenVideoRef.current.srcObject = stream;
+      }
+      setScreenActive(true);
+
+      // Notify server
+      if (socketRef.current && user && currentTest) {
+        const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+        sock.emit("screen-start", { studentId: user.id, testId: currentTest.id });
+      }
+
+      // Handle user stopping screen share from browser UI
+      stream.getVideoTracks()[0].onended = () => {
+        stopScreenShare();
+      };
+
+      // Start sending frames every 2s (0.5 fps)
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext("2d")!;
+
+      screenIntervalRef.current = setInterval(() => {
+        if (!screenVideoRef.current || !screenStreamRef.current || !socketRef.current) return;
+        ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.3);
+        const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+        sock.emit("media-frame", {
+          studentId: user?.id,
+          studentName: user?.name,
+          testId: currentTest?.id,
+          type: "screen",
+          data: dataUrl,
+          timestamp: Date.now(),
+        });
+      }, 2000);
+
+      toast.success("Screen sharing activated");
+    } catch (err) {
+      console.error("Screen share denied:", err);
+      toast.error("Screen share was cancelled or denied.");
+    }
+  }, [user, currentTest]);
+
+  // ===== Stop Screen Share =====
+  const stopScreenShare = useCallback(() => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    if (screenIntervalRef.current) {
+      clearInterval(screenIntervalRef.current);
+      screenIntervalRef.current = null;
+    }
+    setScreenActive(false);
+    if (socketRef.current && user && currentTest) {
+      const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+      sock.emit("screen-stop", { studentId: user.id, testId: currentTest.id });
+    }
+  }, [user, currentTest]);
+
+  // ===== Cleanup camera + screen on unmount / submit =====
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (cameraIntervalRef.current) clearInterval(cameraIntervalRef.current);
+      if (screenIntervalRef.current) clearInterval(screenIntervalRef.current);
+    };
+  }, []);
+
+  // Auto-start camera when test begins
+  useEffect(() => {
+    if (currentTest && user) {
+      startCamera();
+      // Auto-start screen share
+      startScreenShare();
+    }
+  }, [currentTest?.id]);
+
   // ===== Timer =====
   useEffect(() => {
     if (!currentTest) return;
 
-    // Restore timer from localStorage
     const savedTime = localStorage.getItem(
       `testguard_timer_${currentTest.id}`
     );
@@ -167,7 +386,6 @@ export default function StudentTestPage() {
       setTimeRemaining((prev: number) => {
         if (prev <= 1) {
           if (timerRef.current) clearInterval(timerRef.current);
-          // Auto submit on timer end
           return 0;
         }
         return prev - 1;
@@ -179,7 +397,6 @@ export default function StudentTestPage() {
     };
   }, [currentTest, setTimeRemaining]);
 
-  // Persist timer to localStorage
   useEffect(() => {
     if (!currentTest) return;
     localStorage.setItem(
@@ -188,7 +405,6 @@ export default function StudentTestPage() {
     );
   }, [timeRemaining, currentTest]);
 
-  // Auto-submit when timer reaches 0
   useEffect(() => {
     if (timeRemaining === 0 && !isAutoSubmitted && currentTest) {
       setIsAutoSubmitted(true);
@@ -246,7 +462,6 @@ export default function StudentTestPage() {
     const handleFullscreenChange = () => {
       if (!document.fullscreenElement) {
         setIsFullscreen(false);
-        // Re-request after a short delay
         setTimeout(() => {
           requestFullscreen();
         }, 500);
@@ -276,7 +491,6 @@ export default function StudentTestPage() {
     document.addEventListener("paste", handlePaste);
     document.addEventListener("cut", handleCut);
 
-    // Add no-select class
     document.body.classList.add("no-select");
 
     return () => {
@@ -296,7 +510,7 @@ export default function StudentTestPage() {
   // ===== Keyboard Navigation =====
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
 
       switch (e.key) {
         case "ArrowRight":
@@ -333,7 +547,6 @@ export default function StudentTestPage() {
     async (isAuto = false) => {
       if (!currentTest || !user || isSubmitting) return;
       if (!isAuto && !showSubmitDialog) {
-        // Will be called after dialog confirmation
         return;
       }
 
@@ -371,13 +584,29 @@ export default function StudentTestPage() {
 
         toast.success(isAuto ? "Test auto-submitted!" : "Test submitted successfully!");
 
-        // Clean up
+        // Stop media streams
+        if (cameraStreamRef.current) {
+          cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+          cameraStreamRef.current = null;
+        }
+        if (cameraIntervalRef.current) clearInterval(cameraIntervalRef.current);
+        stopScreenShare();
+
+        // Notify socket
+        if (socketRef.current) {
+          const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+          sock.emit("student-submit", {
+            testId: currentTest.id,
+            studentId: user.id,
+            studentName: user.name,
+          });
+        }
+
         localStorage.removeItem(`testguard_timer_${currentTest.id}`);
         if (document.fullscreenElement) {
           await document.exitFullscreen?.();
         }
 
-        // Navigate to results
         navigate("student-results", {
           submissionId: data.id || data.submissionId || "",
         });
@@ -396,6 +625,7 @@ export default function StudentTestPage() {
       answers,
       testStartTime,
       navigate,
+      stopScreenShare,
     ]
   );
 
@@ -408,30 +638,31 @@ export default function StudentTestPage() {
   const handleSendChat = () => {
     if (!chatInput.trim() || !currentTest || !user) return;
 
-    addChatMessage({
+    const message: ChatMessage = {
       id: crypto.randomUUID(),
       content: chatInput.trim(),
       senderId: user.id,
       senderName: user.name,
       testId: currentTest.id,
+      receiverId: currentTest.teacherId,
       isBroadcast: false,
       isRead: false,
       createdAt: new Date().toISOString(),
-    });
+    };
 
-    // Also send via socket/API if available
-    try {
-      fetch("/api/chat/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: chatInput.trim(),
-          testId: currentTest.id,
-          receiverId: currentTest.teacherId,
-        }),
+    setChatMessages((prev) => [...prev, message]);
+
+    // Send via socket
+    if (socketRef.current) {
+      const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+      sock.emit("chat-message", {
+        testId: currentTest.id,
+        senderId: user.id,
+        senderName: user.name,
+        receiverId: currentTest.teacherId,
+        content: chatInput.trim(),
+        isBroadcast: false,
       });
-    } catch {
-      // Chat send failed silently
     }
 
     setChatInput("");
@@ -446,7 +677,7 @@ export default function StudentTestPage() {
         className="flex items-center justify-between px-4 py-3 border-b shrink-0"
         style={{ backgroundColor: "#1A5F7A" }}
       >
-        {/* Left: Test Title */}
+        {/* Left: Test Title + Status indicators */}
         <div className="flex items-center gap-3 min-w-0">
           <Shield className="w-6 h-6 text-white shrink-0" />
           <div className="min-w-0">
@@ -456,6 +687,46 @@ export default function StudentTestPage() {
             <p className="text-blue-200 text-xs">
               {answeredCount}/{totalQuestions} answered
             </p>
+          </div>
+          {/* Status indicators */}
+          <div className="hidden sm:flex items-center gap-2 ml-2">
+            <Badge
+              variant="outline"
+              className={`text-[10px] px-1.5 py-0 border ${
+                cameraActive
+                  ? "bg-green-500/20 text-green-300 border-green-400/40"
+                  : "bg-red-500/20 text-red-300 border-red-400/40"
+              }`}
+            >
+              <Camera className="w-2.5 h-2.5 mr-1" />
+              {cameraActive ? "Camera On" : "Camera Off"}
+            </Badge>
+            <Badge
+              variant="outline"
+              className={`text-[10px] px-1.5 py-0 border ${
+                screenActive
+                  ? "bg-green-500/20 text-green-300 border-green-400/40"
+                  : "bg-red-500/20 text-red-300 border-red-400/40"
+              }`}
+            >
+              <MonitorUp className="w-2.5 h-2.5 mr-1" />
+              {screenActive ? "Screen On" : "Screen Off"}
+            </Badge>
+            <Badge
+              variant="outline"
+              className={`text-[10px] px-1.5 py-0 border ${
+                socketConnected
+                  ? "bg-green-500/20 text-green-300 border-green-400/40"
+                  : "bg-yellow-500/20 text-yellow-300 border-yellow-400/40"
+              }`}
+            >
+              {socketConnected ? (
+                <Wifi className="w-2.5 h-2.5 mr-1" />
+              ) : (
+                <WifiOff className="w-2.5 h-2.5 mr-1" />
+              )}
+              {socketConnected ? "Connected" : "Reconnecting..."}
+            </Badge>
           </div>
         </div>
 
@@ -476,12 +747,11 @@ export default function StudentTestPage() {
 
         {/* Right: Tab warnings + Submit */}
         <div className="flex items-center gap-3">
-          {/* Tab switch warnings */}
           {tabLimit > 0 && (
             <div className="hidden sm:flex items-center gap-1 text-xs text-blue-200">
               <AlertTriangle className="w-3.5 h-3.5" />
               <span>
-                {tabLimit - tabSwitchCount} switches left
+                {Math.max(0, tabLimit - tabSwitchCount)} switches left
               </span>
             </div>
           )}
@@ -738,6 +1008,68 @@ export default function StudentTestPage() {
         </div>
       </div>
 
+      {/* ===== Hidden video elements for capturing streams ===== */}
+      <video ref={videoRef} autoPlay playsInline muted className="hidden" />
+      <video ref={screenVideoRef} autoPlay playsInline muted className="hidden" />
+      <canvas ref={canvasRef} className="hidden" />
+      <canvas ref={screenCanvasRef} className="hidden" />
+
+      {/* ===== Camera Picture-in-Picture ===== */}
+      <AnimatePresence>
+        {cameraActive && showPiP && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.8 }}
+            className="fixed bottom-6 left-6 z-50"
+          >
+            <div className="relative rounded-xl overflow-hidden border-2 border-white shadow-2xl"
+              style={{ width: 180, height: 135 }}>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover"
+                style={{ transform: "scaleX(-1)" }}
+              />
+              {/* Camera label */}
+              <div className="absolute bottom-0 left-0 right-0 px-2 py-1 bg-black/60 flex items-center justify-between">
+                <div className="flex items-center gap-1">
+                  <Camera className="w-3 h-3 text-green-400" />
+                  <span className="text-[10px] text-white font-medium">Camera Active</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPiP(false)}
+                  className="text-white/60 hover:text-white"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {/* Recording dot */}
+              <div className="absolute top-2 left-2 flex items-center gap-1">
+                <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                <span className="text-[9px] text-white font-medium bg-black/50 px-1 rounded">REC</span>
+              </div>
+            </div>
+            {/* Minimized restore button */}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* PiP restore button when minimized */}
+      {!showPiP && cameraActive && (
+        <button
+          type="button"
+          onClick={() => setShowPiP(true)}
+          className="fixed bottom-6 left-6 z-50 flex items-center gap-1.5 px-3 py-2 rounded-full bg-gray-900 text-white shadow-lg hover:bg-gray-800 transition-colors"
+        >
+          <Camera className="w-4 h-4" />
+          <span className="text-xs font-medium">Show Camera</span>
+        </button>
+      )}
+
       {/* ===== Floating Chat Button & Panel ===== */}
       <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2">
         {/* Chat Panel */}
@@ -760,6 +1092,9 @@ export default function StudentTestPage() {
                   <span className="text-white text-sm font-semibold">
                     Chat with Teacher
                   </span>
+                  {socketConnected && (
+                    <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+                  )}
                 </div>
                 <button
                   type="button"
@@ -963,6 +1298,12 @@ export default function StudentTestPage() {
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Tab Violations</span>
                   <span className="font-medium">{tabSwitchCount}</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Proctoring</span>
+                  <span className="font-medium">
+                    Camera {cameraActive ? "✓" : "✗"} | Screen {screenActive ? "✓" : "✗"}
+                  </span>
                 </div>
               </CardContent>
             </Card>
