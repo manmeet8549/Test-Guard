@@ -149,6 +149,7 @@ io.on("connection", (socket) => {
 
   // ===== Student starts streaming camera =====
   socket.on("camera-start", (data: { studentId: string; testId: string }) => {
+    console.log(`[TestGuard] camera-start from student ${data.studentId} for test ${data.testId}`);
     const student = connectedStudents.get(socket.id);
     if (student) {
       student.isStreaming = true;
@@ -200,11 +201,21 @@ io.on("connection", (socket) => {
   });
 
   // ===== Media frame relay (camera or screen) =====
+  let frameCount = 0;
   socket.on("media-frame", (data: MediaFrame) => {
+    frameCount++;
+    // Log first frame and every 50th frame per student to avoid log spam
+    if (frameCount <= 2 || frameCount % 50 === 0) {
+      const dataLen = typeof data.data === "string" ? data.data.length : 0;
+      console.log(`[TestGuard] media-frame #${frameCount}: student=${data.studentId} type=${data.type} dataLen=${dataLen} testId=${data.testId}`);
+    }
     // Relay the frame to all teachers in the same test room
     const teachers = Array.from(teacherSessions.values()).filter(
       (t) => t.testId === data.testId
     );
+    if (teachers.length === 0 && frameCount <= 2) {
+      console.log(`[TestGuard] WARNING: No teachers in room ${data.testId} to relay frame to`);
+    }
     for (const teacher of teachers) {
       io.to(teacher.socketId).emit("media-frame", data);
     }

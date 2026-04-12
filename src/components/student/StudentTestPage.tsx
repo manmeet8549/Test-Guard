@@ -190,6 +190,15 @@ export default function StudentTestPage() {
             studentEmail: user.email,
             totalQuestions: questions.length,
           });
+
+          // If camera was already started before socket connected, emit camera-start now
+          if (cameraStreamRef.current) {
+            socket.emit("camera-start", { studentId: user.id, testId: currentTest.id });
+          }
+          // If screen was already started before socket connected, emit screen-start now
+          if (screenStreamRef.current) {
+            socket.emit("screen-start", { studentId: user.id, testId: currentTest.id });
+          }
         });
 
         socket.on("disconnect", () => {
@@ -1038,10 +1047,12 @@ export default function StudentTestPage() {
       </div>
 
       {/* ===== Hidden video elements for capturing streams ===== */}
-      <video ref={videoRef} autoPlay playsInline muted className="hidden" style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }} />
-      <video ref={screenVideoRef} autoPlay playsInline muted className="hidden" style={{ position: 'absolute', width: 0, height: 0, opacity: 0, pointerEvents: 'none' }} />
-      <canvas ref={canvasRef} className="hidden" />
-      <canvas ref={screenCanvasRef} className="hidden" />
+      {/* CRITICAL: Do NOT use className="hidden" (display:none) — it prevents video frame decoding,
+          causing canvas.drawImage() to produce black frames. Use off-screen positioning instead. */}
+      <video ref={videoRef} autoPlay playsInline muted style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '320px', height: '240px' }} />
+      <video ref={screenVideoRef} autoPlay playsInline muted style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '1280px', height: '720px' }} />
+      <canvas ref={canvasRef} style={{ position: 'fixed', top: '-10000px', left: '-10000px' }} />
+      <canvas ref={screenCanvasRef} style={{ position: 'fixed', top: '-10000px', left: '-10000px' }} />
 
       {/* ===== Camera Picture-in-Picture ===== */}
       <AnimatePresence>
