@@ -65,50 +65,36 @@ export default function StudentJoinPage() {
     }
   }, [viewParams]);
 
-  const fetchTest = useCallback(async () => {
-    setStep("loading");
+  const fetchTest = useCallback(async (isPolling = false) => {
+    if (!isPolling) setStep("loading");
 
     try {
       let code = "";
       if (joinMode === "code") {
         code = roomCode.trim().toUpperCase();
-        if (code.length !== 6) {
-          toast.error("Room code must be 6 characters");
-          setStep("input");
-          return;
-        }
+        if (!code) return;
       } else {
-        // Extract room code from URL like /join?code=ABCDEF
         try {
           const urlObj = new URL(testUrl);
           code = (urlObj.searchParams.get("code") || "").toUpperCase();
-          if (!code) {
-            toast.error("Could not find room code in URL");
-            setStep("input");
-            return;
-          }
+          if (!code) return;
         } catch {
-          // Maybe it's just a code pasted
           code = testUrl.trim().toUpperCase();
-          if (code.length !== 6) {
-            toast.error("Invalid URL or room code");
-            setStep("input");
-            return;
-          }
+          if (!code) return;
         }
       }
 
       const res = await fetch(`/api/tests?roomCode=${code}`);
 
       if (!res.ok) {
-        setStep("not-found");
+        if (!isPolling) setStep("not-found");
         return;
       }
 
       const data = await res.json();
 
       if (!data || (Array.isArray(data) && data.length === 0)) {
-        setStep("not-found");
+        if (!isPolling) setStep("not-found");
         return;
       }
 
@@ -128,33 +114,45 @@ export default function StudentJoinPage() {
         return;
       }
 
-      // Check scheduled times
-      if (test.scheduledStart && new Date(test.scheduledStart) > new Date()) {
+      // Check scheduled times — but if teacher manually started the test (active), allow entry
+      if (test.status !== "active" && test.scheduledStart && new Date(test.scheduledStart) > new Date()) {
         const startTime = new Date(test.scheduledStart).toLocaleString();
         setStatusMessage(`This test has not started yet. It is scheduled to begin at ${startTime}.`);
         setStep("status-error");
         return;
       }
 
-      if (test.scheduledEnd && new Date(test.scheduledEnd) < new Date()) {
+      // If test is active, allow even if scheduledEnd has passed (teacher override)
+      if (test.status !== "active" && test.scheduledEnd && new Date(test.scheduledEnd) < new Date()) {
         setStatusMessage("The time limit for this test has passed. Submissions are no longer accepted.");
         setStep("status-error");
         return;
       }
 
-      // If test has a password, we need to verify
+      // Test is available — navigate to setup/join
+      setStep("found");
       if (test.password) {
         setPasswordVerified(false);
-        setStep("found");
       } else {
         setPasswordVerified(true);
-        setStep("found");
       }
     } catch {
-      toast.error("Failed to connect. Please check your internet connection.");
-      setStep("error");
+      if (!isPolling) {
+        toast.error("Failed to connect. Please check your internet connection.");
+        setStep("error");
+      }
     }
   }, [joinMode, roomCode, testUrl, setCurrentTest]);
+
+  // Poll for test status when waiting (every 5 seconds)
+  useEffect(() => {
+    if (step === "status-error") {
+      const interval = setInterval(() => {
+        fetchTest(true);
+      }, 5000);
+      return () => clearInterval(interval);
+    }
+  }, [step, fetchTest]);
 
   const handleJoinClick = () => {
     fetchTest();
@@ -645,7 +643,7 @@ export default function StudentJoinPage() {
               </Card>
             )}
 
-            {/* Step: Status Error */}
+            {/* Step: Status Error — with auto-polling indicator */}
             {step === "status-error" && (
               <Card className="shadow-lg border-0">
                 <CardContent className="flex flex-col items-center justify-center py-10 gap-4">
@@ -660,6 +658,11 @@ export default function StudentJoinPage() {
                     <p className="text-sm text-muted-foreground max-w-sm">
                       {statusMessage}
                     </p>
+                  </div>
+                  {/* Auto-refresh indicator */}
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Auto-checking for test availability...</span>
                   </div>
                   <Button
                     variant="outline"

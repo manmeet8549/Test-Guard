@@ -22,7 +22,7 @@ async function getUniqueRoomCode(): Promise<string> {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { title, description, subject, duration, password, randomize, maxAttempts, showResults, showCorrect, tabLimit, requireScreen, scheduledStart, scheduledEnd, questions, teacherId } = body;
+    const { title, description, subject, duration, password, randomize, maxAttempts, showResults, showCorrect, tabLimit, requireScreen, scheduledStart, scheduledEnd, questions, teacherId, status } = body;
 
     const roomCode = await getUniqueRoomCode();
 
@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
         scheduledStart: scheduledStart ? new Date(scheduledStart) : null,
         scheduledEnd: scheduledEnd ? new Date(scheduledEnd) : null,
         teacherId,
+        status: status || "draft",
         questions: {
           create: (questions || []).map((q: any, idx: number) => ({
             type: q.type || "mcq",
