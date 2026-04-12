@@ -237,19 +237,23 @@ export default function TeacherDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: testId }),
       });
-      if (!res.ok) throw new Error("Failed to start test");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to start test");
+      }
       toast.success("Test started successfully!");
       fetchTests();
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to start test";
       console.error(err);
-      toast.error("Failed to start test");
+      toast.error(message);
     }
   };
 
   // ── Delete test ───────────────────────────────────────────────
   const handleDeleteTest = async (testId: string) => {
     try {
-      const res = await fetch(`/api/tests?id=${testId}`, { method: "DELETE" });
+      const res = await fetch(`/api/tests/${testId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to delete test");
       toast.success("Test deleted");
       fetchTests();

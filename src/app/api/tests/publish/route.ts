@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 
 export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  req: NextRequest
 ) {
   try {
-    const { id } = await params;
+    const { id } = await req.json();
     const test = await db.test.update({
       where: { id },
       data: { status: "published" },
