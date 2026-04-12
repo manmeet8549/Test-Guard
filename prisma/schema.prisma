@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String
+  password      String
+  role          String   @default("student") // "teacher" or "student"
+  avatar        String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tests         Test[]
+  submissions   Submission[]
+  violations    Violation[]
+}
+
+model Test {
+  id            String   @id @default(cuid())
+  title         String
+  description   String?
+  subject       String?
+  duration      Int      @default(60) // minutes
+  roomCode      String   @unique
+  password      String?
+  status        String   @default("draft") // "draft", "published", "active", "completed"
+  randomize     Boolean  @default(false)
+  maxAttempts   Int      @default(1)
+  showResults   Boolean  @default(true)
+  showCorrect   Boolean  @default(true)
+  tabLimit      Int      @default(5)
+  requireScreen Boolean  @default(false)
+  scheduledStart DateTime?
+  scheduledEnd   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  teacherId     String
+  teacher       User     @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  questions     Question[]
+  submissions   Submission[]
+  violations    Violation[]
+}
+
+model Question {
+  id            String   @id @default(cuid())
+  type          String   @default("mcq") // "mcq" or "text"
+  text          String
+  imageUrl      String?
+  points        Int      @default(1)
+  order         Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  testId        String
+  test          Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  options       Option[]
+  answers       Answer[]
+}
+
+model Option {
+  id            String   @id @default(cuid())
+  text          String
+  isCorrect     Boolean  @default(false)
+  order         Int      @default(0)
+
+  questionId    String
+  question      Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+model Submission {
+  id            String   @id @default(cuid())
+  score         Float?
+  totalPoints   Int      @default(0)
+  maxPoints     Int      @default(0)
+  timeSpent     Int      @default(0) // seconds
+  status        String   @default("in_progress") // "in_progress", "submitted", "flagged"
+  submittedAt   DateTime?
+  createdAt     DateTime @default(now())
+
+  testId        String
+  test          Test     @relation(fields: [testId], references: [id])
+  studentId     String
+  student       User     @relation(fields: [studentId], references: [id])
+
+  answers       Answer[]
+}
+
+model Answer {
+  id            String   @id @default(cuid())
+  text          String?
+  selectedOption String?
+  isCorrect     Boolean?
+  createdAt     DateTime @default(now())
+
+  submissionId  String
+  submission    Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  questionId    String
+  question      Question  @relation(fields: [questionId], references: [id])
+}
+
+model Violation {
+  id            String   @id @default(cuid())
+  type          String   // "tab_switch", "screen_change", "face_not_detected", "manual_flag"
+  description   String
+  timestamp     DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  testId        String
+  test          Test     @relation(fields: [testId], references: [id])
+  studentId     String
+  student       User     @relation(fields: [studentId], references: [id])
+}
+
+model ChatMessage {
+  id            String   @id @default(cuid())
+  content       String
+  senderId      String
+  receiverId    String?
+  testId        String
+  isBroadcast   Boolean  @default(false)
+  isRead        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+}

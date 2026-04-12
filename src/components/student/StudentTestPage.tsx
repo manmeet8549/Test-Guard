@@ -1,0 +1,1020 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Shield,
+  Clock,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Send,
+  MessageSquare,
+  AlertTriangle,
+  AlertCircle,
+  X,
+  Check,
+  Loader2,
+  Maximize,
+  Minimize,
+} from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import { toast } from "sonner";
+import { useAppStore } from "@/lib/store";
+import type { Question } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogTrigger,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
+import { Progress } from "@/components/ui/progress";
+
+// ===== Format time =====
+function formatTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+// ===== Question Navigator Button =====
+function QuestionNavButton({
+  index,
+  question,
+  isAnswered,
+  isMarked,
+  isCurrent,
+  onClick,
+}: {
+  index: number;
+  question: Question;
+  isAnswered: boolean;
+  isMarked: boolean;
+  isCurrent: boolean;
+  onClick: () => void;
+}) {
+  let bg = "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300";
+  let ring = "ring-0";
+
+  if (isCurrent) {
+    bg = "bg-blue-600 text-white";
+    ring = "ring-2 ring-blue-400 ring-offset-2";
+  } else if (isMarked) {
+    bg = "bg-yellow-400 text-yellow-900 dark:bg-yellow-500 dark:text-yellow-950";
+  } else if (isAnswered) {
+    bg = "bg-green-500 text-white dark:bg-green-600";
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative flex items-center justify-center w-9 h-9 rounded-lg text-xs font-semibold transition-all hover:scale-105 ${bg} ${ring}`}
+      title={
+        isMarked
+          ? `Q${index + 1} (Marked)`
+          : isAnswered
+            ? `Q${index + 1} (Answered)`
+            : `Q${index + 1}`
+      }
+    >
+      {index + 1}
+      {isMarked && (
+        <Flag className="absolute -top-1 -right-1 w-3 h-3 text-yellow-600 dark:text-yellow-300" />
+      )}
+    </button>
+  );
+}
+
+// ===== Main Component =====
+export default function StudentTestPage() {
+  const {
+    currentTest,
+    user,
+    viewParams,
+    answers,
+    markedQuestions,
+    currentQuestionIndex,
+    timeRemaining,
+    tabSwitchCount,
+    setAnswer,
+    toggleMarked,
+    setCurrentQuestionIndex,
+    setTimeRemaining,
+    incrementTabSwitch,
+    setIsFullscreen,
+    resetTestState,
+    chatMessages,
+    addChatMessage,
+    navigate,
+  } = useAppStore();
+
+  // Local state
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showSubmitDialog, setShowSubmitDialog] = useState(false);
+  const [showTabWarning, setShowTabWarning] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState("");
+  const [testStartTime] = useState(() => Date.now());
+  const [isAutoSubmitted, setIsAutoSubmitted] = useState(false);
+
+  // Refs
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Derived
+  const questions: Question[] = currentTest?.questions || [];
+  const currentQuestion: Question | undefined = questions[currentQuestionIndex];
+  const totalQuestions = questions.length;
+  const answeredCount = Object.keys(answers).length;
+  const progressPercent = totalQuestions > 0 ? (answeredCount / totalQuestions) * 100 : 0;
+  const isLastQuestion = currentQuestionIndex === totalQuestions - 1;
+  const isFirstQuestion = currentQuestionIndex === 0;
+  const timeWarning = timeRemaining <= 300 && timeRemaining > 0; // < 5 min
+  const tabLimit = currentTest?.tabLimit || 5;
+
+  // ===== Redirect if no test =====
+  useEffect(() => {
+    if (!currentTest || !viewParams?.testId) {
+      navigate("student-join");
+    }
+  }, [currentTest, viewParams, navigate]);
+
+  // ===== Timer =====
+  useEffect(() => {
+    if (!currentTest) return;
+
+    // Restore timer from localStorage
+    const savedTime = localStorage.getItem(
+      `testguard_timer_${currentTest.id}`
+    );
+    if (savedTime) {
+      const parsed = parseInt(savedTime, 10);
+      if (parsed > 0) {
+        setTimeRemaining(parsed);
+      }
+    }
+
+    timerRef.current = setInterval(() => {
+      setTimeRemaining((prev: number) => {
+        if (prev <= 1) {
+          if (timerRef.current) clearInterval(timerRef.current);
+          // Auto submit on timer end
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [currentTest, setTimeRemaining]);
+
+  // Persist timer to localStorage
+  useEffect(() => {
+    if (!currentTest) return;
+    localStorage.setItem(
+      `testguard_timer_${currentTest.id}`,
+      String(timeRemaining)
+    );
+  }, [timeRemaining, currentTest]);
+
+  // Auto-submit when timer reaches 0
+  useEffect(() => {
+    if (timeRemaining === 0 && !isAutoSubmitted && currentTest) {
+      setIsAutoSubmitted(true);
+      toast.error("Time is up! Your test is being auto-submitted...");
+      handleSubmitTest(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeRemaining]);
+
+  // ===== Anti-Cheating: Tab Switch Detection =====
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        const newCount = tabSwitchCount + 1;
+        incrementTabSwitch();
+        setShowTabWarning(true);
+
+        if (newCount >= tabLimit) {
+          toast.error(
+            `Tab switch limit reached (${tabLimit}/${tabLimit}). Auto-submitting your test...`
+          );
+          handleSubmitTest(true);
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabSwitchCount, tabLimit, incrementTabSwitch]);
+
+  // ===== Anti-Cheating: Fullscreen =====
+  const requestFullscreen = useCallback(async () => {
+    try {
+      const el = document.documentElement as HTMLElement & {
+        requestFullscreen?: () => Promise<void>;
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+      setIsFullscreen(true);
+    } catch {
+      // Fullscreen may fail silently
+    }
+  }, [setIsFullscreen]);
+
+  useEffect(() => {
+    requestFullscreen();
+
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+        // Re-request after a short delay
+        setTimeout(() => {
+          requestFullscreen();
+        }, 500);
+      } else {
+        setIsFullscreen(true);
+      }
+    };
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener(
+        "fullscreenchange",
+        handleFullscreenChange
+      );
+    };
+  }, [requestFullscreen, setIsFullscreen]);
+
+  // ===== Anti-Cheating: Disable right-click, copy, paste =====
+  useEffect(() => {
+    const handleContextMenu = (e: MouseEvent) => e.preventDefault();
+    const handleCopy = (e: ClipboardEvent) => e.preventDefault();
+    const handlePaste = (e: ClipboardEvent) => e.preventDefault();
+    const handleCut = (e: ClipboardEvent) => e.preventDefault();
+
+    document.addEventListener("contextmenu", handleContextMenu);
+    document.addEventListener("copy", handleCopy);
+    document.addEventListener("paste", handlePaste);
+    document.addEventListener("cut", handleCut);
+
+    // Add no-select class
+    document.body.classList.add("no-select");
+
+    return () => {
+      document.removeEventListener("contextmenu", handleContextMenu);
+      document.removeEventListener("copy", handleCopy);
+      document.removeEventListener("paste", handlePaste);
+      document.removeEventListener("cut", handleCut);
+      document.body.classList.remove("no-select");
+    };
+  }, []);
+
+  // ===== Scroll chat to bottom =====
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages]);
+
+  // ===== Keyboard Navigation =====
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLTextAreaElement) return;
+
+      switch (e.key) {
+        case "ArrowRight":
+        case "ArrowDown":
+          e.preventDefault();
+          if (!isLastQuestion)
+            setCurrentQuestionIndex(currentQuestionIndex + 1);
+          break;
+        case "ArrowLeft":
+        case "ArrowUp":
+          e.preventDefault();
+          if (!isFirstQuestion)
+            setCurrentQuestionIndex(currentQuestionIndex - 1);
+          break;
+        case "m":
+          if (currentQuestion) toggleMarked(currentQuestion.id);
+          break;
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [
+    currentQuestionIndex,
+    isLastQuestion,
+    isFirstQuestion,
+    currentQuestion,
+    toggleMarked,
+    setCurrentQuestionIndex,
+  ]);
+
+  // ===== Submit Test =====
+  const handleSubmitTest = useCallback(
+    async (isAuto = false) => {
+      if (!currentTest || !user || isSubmitting) return;
+      if (!isAuto && !showSubmitDialog) {
+        // Will be called after dialog confirmation
+        return;
+      }
+
+      setIsSubmitting(true);
+
+      try {
+        const timeSpent = Math.floor((Date.now() - testStartTime) / 1000);
+
+        const submitAnswers = questions.map((q) => ({
+          questionId: q.id,
+          selectedOption:
+            q.type === "mcq" ? answers[q.id] || null : null,
+          text: q.type === "text" ? answers[q.id] || null : null,
+        }));
+
+        const res = await fetch("/api/tests/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            testId: currentTest.id,
+            studentId: user.id,
+            answers: submitAnswers,
+            timeSpent,
+          }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          toast.error(data.error || "Failed to submit test. Please try again.");
+          setIsSubmitting(false);
+          setShowSubmitDialog(false);
+          return;
+        }
+
+        toast.success(isAuto ? "Test auto-submitted!" : "Test submitted successfully!");
+
+        // Clean up
+        localStorage.removeItem(`testguard_timer_${currentTest.id}`);
+        if (document.fullscreenElement) {
+          await document.exitFullscreen?.();
+        }
+
+        // Navigate to results
+        navigate("student-results", {
+          submissionId: data.id || data.submissionId || "",
+        });
+      } catch {
+        toast.error("Network error. Please check your connection and try again.");
+        setIsSubmitting(false);
+        setShowSubmitDialog(false);
+      }
+    },
+    [
+      currentTest,
+      user,
+      isSubmitting,
+      showSubmitDialog,
+      questions,
+      answers,
+      testStartTime,
+      navigate,
+    ]
+  );
+
+  const confirmSubmit = () => {
+    setShowSubmitDialog(false);
+    handleSubmitTest(true);
+  };
+
+  // ===== Chat =====
+  const handleSendChat = () => {
+    if (!chatInput.trim() || !currentTest || !user) return;
+
+    addChatMessage({
+      id: crypto.randomUUID(),
+      content: chatInput.trim(),
+      senderId: user.id,
+      senderName: user.name,
+      testId: currentTest.id,
+      isBroadcast: false,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Also send via socket/API if available
+    try {
+      fetch("/api/chat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: chatInput.trim(),
+          testId: currentTest.id,
+          receiverId: currentTest.teacherId,
+        }),
+      });
+    } catch {
+      // Chat send failed silently
+    }
+
+    setChatInput("");
+  };
+
+  if (!currentTest || !currentQuestion) return null;
+
+  return (
+    <div className="h-screen flex flex-col bg-background no-select overflow-hidden">
+      {/* ===== Top Bar ===== */}
+      <div
+        className="flex items-center justify-between px-4 py-3 border-b shrink-0"
+        style={{ backgroundColor: "#1A5F7A" }}
+      >
+        {/* Left: Test Title */}
+        <div className="flex items-center gap-3 min-w-0">
+          <Shield className="w-6 h-6 text-white shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-white font-semibold text-sm truncate">
+              {currentTest.title}
+            </h1>
+            <p className="text-blue-200 text-xs">
+              {answeredCount}/{totalQuestions} answered
+            </p>
+          </div>
+        </div>
+
+        {/* Center: Timer */}
+        <div
+          className={`flex items-center gap-2 px-4 py-1.5 rounded-full font-mono text-lg font-bold ${
+            timeWarning ? "bg-red-500 animate-pulse" : "bg-white/20"
+          }`}
+        >
+          <Clock className={`w-5 h-5 ${timeWarning ? "text-white" : "text-white"}`} />
+          <span className={timeWarning ? "text-white" : "text-white"}>
+            {formatTime(timeRemaining)}
+          </span>
+          {timeWarning && (
+            <AlertTriangle className="w-4 h-4 text-white" />
+          )}
+        </div>
+
+        {/* Right: Tab warnings + Submit */}
+        <div className="flex items-center gap-3">
+          {/* Tab switch warnings */}
+          {tabLimit > 0 && (
+            <div className="hidden sm:flex items-center gap-1 text-xs text-blue-200">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>
+                {tabLimit - tabSwitchCount} switches left
+              </span>
+            </div>
+          )}
+
+          <Button
+            onClick={() => setShowSubmitDialog(true)}
+            variant="secondary"
+            size="sm"
+            className="bg-white/20 hover:bg-white/30 text-white border-0 font-semibold"
+          >
+            Submit Test
+          </Button>
+        </div>
+      </div>
+
+      {/* ===== Main Content Area ===== */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* ===== Left Sidebar: Question Navigator ===== */}
+        <div className="hidden lg:flex flex-col w-16 xl:w-20 border-r bg-muted/30 shrink-0">
+          <div className="p-2 border-b">
+            <p className="text-[10px] text-center text-muted-foreground font-medium">
+              QUESTIONS
+            </p>
+          </div>
+          <ScrollArea className="flex-1">
+            <div className="p-2 grid grid-cols-2 xl:grid-cols-1 gap-1.5 auto-rows-min content-start">
+              {questions.map((q, idx) => (
+                <QuestionNavButton
+                  key={q.id}
+                  index={idx}
+                  question={q}
+                  isAnswered={!!answers[q.id]}
+                  isMarked={markedQuestions.has(q.id)}
+                  isCurrent={idx === currentQuestionIndex}
+                  onClick={() => setCurrentQuestionIndex(idx)}
+                />
+              ))}
+            </div>
+          </ScrollArea>
+          {/* Legend */}
+          <div className="p-2 border-t space-y-1 hidden xl:block">
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="w-2.5 h-2.5 rounded bg-gray-300 dark:bg-gray-600" />
+              <span>Unanswered</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="w-2.5 h-2.5 rounded bg-green-500" />
+              <span>Answered</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="w-2.5 h-2.5 rounded bg-yellow-400" />
+              <span>Marked</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="w-2.5 h-2.5 rounded bg-blue-600" />
+              <span>Current</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ===== Main: Question Display ===== */}
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {/* Progress bar */}
+          <div className="px-6 pt-4 shrink-0">
+            <div className="flex items-center gap-3">
+              <Progress value={progressPercent} className="flex-1 h-2" />
+              <span className="text-xs text-muted-foreground font-medium w-16 text-right">
+                {Math.round(progressPercent)}%
+              </span>
+            </div>
+          </div>
+
+          {/* Question Content */}
+          <div className="flex-1 overflow-y-auto">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentQuestion.id}
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.2 }}
+                className="max-w-3xl mx-auto px-6 py-6"
+              >
+                {/* Question Header */}
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-3">
+                    <Badge
+                      variant="outline"
+                      className="text-sm font-semibold px-3 py-1"
+                      style={{ color: "#1A5F7A", borderColor: "#1A5F7A" }}
+                    >
+                      Q{currentQuestionIndex + 1}
+                    </Badge>
+                    <Badge variant="secondary" className="text-xs">
+                      {currentQuestion.type === "mcq"
+                        ? "Multiple Choice"
+                        : "Text Answer"}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="text-xs">
+                      {currentQuestion.points} point
+                      {currentQuestion.points !== 1 ? "s" : ""}
+                    </Badge>
+                    <Button
+                      variant={markedQuestions.has(currentQuestion.id) ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => toggleMarked(currentQuestion.id)}
+                      className={
+                        markedQuestions.has(currentQuestion.id)
+                          ? "bg-yellow-500 hover:bg-yellow-600 text-yellow-950 border-yellow-600"
+                          : "border-yellow-400 text-yellow-600 hover:bg-yellow-50 hover:text-yellow-700"
+                      }
+                    >
+                      <Flag className="w-3.5 h-3.5 mr-1" />
+                      {markedQuestions.has(currentQuestion.id) ? "Marked" : "Mark"}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Question Text */}
+                <h2 className="text-lg font-semibold mb-6 leading-relaxed">
+                  {currentQuestion.text}
+                </h2>
+
+                {/* MCQ Options */}
+                {currentQuestion.type === "mcq" && (
+                  <div className="space-y-3">
+                    {currentQuestion.options
+                      .sort((a, b) => a.order - b.order)
+                      .map((option) => {
+                        const isSelected = answers[currentQuestion.id] === option.id;
+                        return (
+                          <motion.button
+                            key={option.id}
+                            type="button"
+                            onClick={() =>
+                              setAnswer(currentQuestion.id, option.id)
+                            }
+                            whileHover={{ scale: 1.01 }}
+                            whileTap={{ scale: 0.99 }}
+                            className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
+                              isSelected
+                                ? "border-blue-500 bg-blue-50 dark:bg-blue-950/30 shadow-sm"
+                                : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-muted/50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <div
+                                className={`flex items-center justify-center w-7 h-7 rounded-full border-2 shrink-0 transition-all ${
+                                  isSelected
+                                    ? "border-blue-500 bg-blue-500"
+                                    : "border-gray-300 dark:border-gray-600"
+                                }`}
+                              >
+                                {isSelected && (
+                                  <Check className="w-4 h-4 text-white" />
+                                )}
+                              </div>
+                              <span
+                                className={`text-sm ${
+                                  isSelected
+                                    ? "font-medium text-blue-700 dark:text-blue-300"
+                                    : "text-foreground"
+                                }`}
+                              >
+                                {option.text}
+                              </span>
+                            </div>
+                          </motion.button>
+                        );
+                      })}
+                  </div>
+                )}
+
+                {/* Text Answer */}
+                {currentQuestion.type === "text" && (
+                  <Textarea
+                    value={answers[currentQuestion.id] || ""}
+                    onChange={(e) =>
+                      setAnswer(currentQuestion.id, e.target.value)
+                    }
+                    placeholder="Type your answer here..."
+                    className="min-h-[160px] text-sm resize-y"
+                    onPaste={(e) => e.preventDefault()}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Bottom Navigation */}
+          <div className="flex items-center justify-between px-6 py-4 border-t bg-background shrink-0">
+            <Button
+              variant="outline"
+              onClick={() =>
+                setCurrentQuestionIndex(
+                  Math.max(0, currentQuestionIndex - 1)
+                )
+              }
+              disabled={isFirstQuestion}
+            >
+              <ChevronLeft className="w-4 h-4 mr-1" />
+              Previous
+            </Button>
+
+            {/* Mobile question navigator */}
+            <div className="flex lg:hidden items-center gap-1 overflow-x-auto max-w-[200px] px-2 py-1">
+              {questions.map((q, idx) => (
+                <QuestionNavButton
+                  key={q.id}
+                  index={idx}
+                  question={q}
+                  isAnswered={!!answers[q.id]}
+                  isMarked={markedQuestions.has(q.id)}
+                  isCurrent={idx === currentQuestionIndex}
+                  onClick={() => setCurrentQuestionIndex(idx)}
+                />
+              ))}
+            </div>
+
+            <Button
+              onClick={() => {
+                if (isLastQuestion) {
+                  setShowSubmitDialog(true);
+                } else {
+                  setCurrentQuestionIndex(
+                    Math.min(totalQuestions - 1, currentQuestionIndex + 1)
+                  );
+                }
+              }}
+              className="text-white transition-colors"
+              style={{ backgroundColor: "#1A5F7A" }}
+              onMouseEnter={(e) =>
+                (e.currentTarget.style.backgroundColor = "#3A9DAF")
+              }
+              onMouseLeave={(e) =>
+                (e.currentTarget.style.backgroundColor = "#1A5F7A")
+              }
+            >
+              {isLastQuestion ? (
+                <>
+                  Finish
+                  <Check className="w-4 h-4 ml-1" />
+                </>
+              ) : (
+                <>
+                  Next
+                  <ChevronRight className="w-4 h-4 ml-1" />
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* ===== Floating Chat Button & Panel ===== */}
+      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2">
+        {/* Chat Panel */}
+        <AnimatePresence>
+          {isChatOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              transition={{ duration: 0.2 }}
+              className="w-80 h-96 rounded-xl border shadow-2xl flex flex-col overflow-hidden bg-background"
+            >
+              {/* Chat Header */}
+              <div
+                className="flex items-center justify-between px-4 py-3 shrink-0"
+                style={{ backgroundColor: "#1A5F7A" }}
+              >
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-white" />
+                  <span className="text-white text-sm font-semibold">
+                    Chat with Teacher
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsChatOpen(false)}
+                  className="text-white/70 hover:text-white transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Chat Messages */}
+              <ScrollArea className="flex-1 p-3">
+                <div className="space-y-3">
+                  {chatMessages.length === 0 && (
+                    <p className="text-xs text-muted-foreground text-center py-8">
+                      No messages yet. Ask your teacher a question.
+                    </p>
+                  )}
+                  {chatMessages.map((msg) => {
+                    const isMine = msg.senderId === user?.id;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${
+                          isMine ? "items-end" : "items-start"
+                        }`}
+                      >
+                        {!isMine && (
+                          <span className="text-[10px] text-muted-foreground mb-0.5">
+                            {msg.senderName || "Teacher"}
+                          </span>
+                        )}
+                        <div
+                          className={`max-w-[80%] px-3 py-2 rounded-lg text-sm ${
+                            isMine
+                              ? "bg-blue-600 text-white rounded-br-sm"
+                              : "bg-muted rounded-bl-sm"
+                          }`}
+                        >
+                          {msg.content}
+                        </div>
+                        <span className="text-[10px] text-muted-foreground mt-0.5">
+                          {new Date(msg.createdAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  <div ref={chatEndRef} />
+                </div>
+              </ScrollArea>
+
+              {/* Chat Input */}
+              <div className="flex items-center gap-2 p-3 border-t shrink-0">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSendChat();
+                  }}
+                  placeholder="Type a message..."
+                  className="flex-1 text-sm bg-muted rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <Button
+                  onClick={handleSendChat}
+                  disabled={!chatInput.trim()}
+                  size="sm"
+                  className="shrink-0"
+                  style={{ backgroundColor: "#1A5F7A" }}
+                >
+                  <Send className="w-4 h-4" />
+                </Button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Chat Toggle Button */}
+        <Button
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          size="icon"
+          className="rounded-full w-12 h-12 shadow-lg text-white transition-colors"
+          style={{ backgroundColor: "#1A5F7A" }}
+          onMouseEnter={(e) =>
+            (e.currentTarget.style.backgroundColor = "#3A9DAF")
+          }
+          onMouseLeave={(e) =>
+            (e.currentTarget.style.backgroundColor = "#1A5F7A")
+          }
+        >
+          {isChatOpen ? (
+            <X className="w-5 h-5" />
+          ) : (
+            <MessageSquare className="w-5 h-5" />
+          )}
+          {chatMessages.length > 0 && !isChatOpen && (
+            <span className="absolute -top-1 -right-1 flex items-center justify-center w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold">
+              {chatMessages.length}
+            </span>
+          )}
+        </Button>
+      </div>
+
+      {/* ===== Tab Warning Dialog ===== */}
+      <Dialog open={showTabWarning} onOpenChange={setShowTabWarning}>
+        <DialogContent className="sm:max-w-md" showCloseButton={false}>
+          <DialogHeader>
+            <div className="flex flex-col items-center text-center">
+              <div
+                className="flex items-center justify-center w-14 h-14 rounded-full mb-3"
+                style={{ backgroundColor: "#FEF3C7" }}
+              >
+                <AlertTriangle className="w-7 h-7 text-amber-500" />
+              </div>
+              <DialogTitle className="text-lg">
+                Tab Switch Detected
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+          <DialogDescription className="text-center">
+            You have switched tabs during the test. This violation has been
+            recorded. You have{" "}
+            <span className="font-bold text-foreground">
+              {Math.max(0, tabLimit - tabSwitchCount)} of {tabLimit}
+            </span>{" "}
+            warnings remaining. If you exceed this limit, your test will be
+            automatically submitted.
+          </DialogDescription>
+          <DialogFooter className="sm:justify-center mt-2">
+            <Button
+              onClick={() => setShowTabWarning(false)}
+              className="text-white"
+              style={{ backgroundColor: "#1A5F7A" }}
+              onMouseEnter={(e) =>
+                (e.currentTarget.style.backgroundColor = "#3A9DAF")
+              }
+              onMouseLeave={(e) =>
+                (e.currentTarget.style.backgroundColor = "#1A5F7A")
+              }
+            >
+              I Understand
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ===== Submit Confirmation Dialog ===== */}
+      <Dialog open={showSubmitDialog} onOpenChange={setShowSubmitDialog}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex flex-col items-center text-center">
+              <div
+                className="flex items-center justify-center w-14 h-14 rounded-full mb-3"
+                style={{ backgroundColor: "#E8F4F8" }}
+              >
+                <Shield className="w-7 h-7" style={{ color: "#1A5F7A" }} />
+              </div>
+              <DialogTitle className="text-lg">
+                Submit Test?
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+          <div className="space-y-3">
+            <DialogDescription className="text-center">
+              Are you sure you want to submit your test? This action cannot be
+              undone.
+            </DialogDescription>
+
+            <Card className="border">
+              <CardContent className="pt-4 space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Answered</span>
+                  <span className="font-medium">
+                    {answeredCount} / {totalQuestions}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Unanswered</span>
+                  <span className="font-medium">
+                    {totalQuestions - answeredCount}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Marked for Review</span>
+                  <span className="font-medium">
+                    {markedQuestions.size}
+                  </span>
+                </div>
+                <Separator />
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Time Spent</span>
+                  <span className="font-medium">
+                    {formatTime(
+                      Math.floor((Date.now() - testStartTime) / 1000)
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Tab Violations</span>
+                  <span className="font-medium">{tabSwitchCount}</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {(totalQuestions - answeredCount > 0 || markedQuestions.size > 0) && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 dark:bg-amber-950/20 dark:border-amber-800">
+                <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                <p className="text-sm text-amber-800 dark:text-amber-200">
+                  {totalQuestions - answeredCount > 0 &&
+                    `You have ${totalQuestions - answeredCount} unanswered question${
+                      totalQuestions - answeredCount !== 1 ? "s" : ""
+                    }.`}{" "}
+                  {markedQuestions.size > 0 &&
+                    `${markedQuestions.size} question${
+                      markedQuestions.size !== 1 ? "s are" : " is"
+                    } marked for review.`}
+                </p>
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              onClick={() => setShowSubmitDialog(false)}
+              disabled={isSubmitting}
+            >
+              Continue Test
+            </Button>
+            <Button
+              onClick={confirmSubmit}
+              disabled={isSubmitting}
+              className="text-white"
+              style={{ backgroundColor: "#1A5F7A" }}
+              onMouseEnter={(e) =>
+                (e.currentTarget.style.backgroundColor = "#3A9DAF")
+              }
+              onMouseLeave={(e) =>
+                (e.currentTarget.style.backgroundColor = "#1A5F7A")
+              }
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                "Submit Test"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
