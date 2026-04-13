@@ -111,6 +111,7 @@ export default function StudentTestPage() {
     setCurrentQuestionIndex,
     setTimeRemaining,
     incrementTabSwitch,
+    isFullscreen,
     setIsFullscreen,
     resetTestState,
     addChatMessage,
@@ -466,12 +467,24 @@ export default function StudentTestPage() {
 
   // ===== Anti-Cheating: Tab Switch Detection =====
   useEffect(() => {
-    const handleViolation = () => {
+    const handleViolation = (type: string, description: string) => {
       if (submittedRef.current) return;
       
       const newCount = tabSwitchCount + 1;
       incrementTabSwitch();
       setShowTabWarning(true);
+
+      // Emit violation to server
+      if (socketRef.current && user && currentTest) {
+        const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+        sock.emit("violation", {
+          testId: currentTest.id,
+          studentId: user.id,
+          studentName: user.name,
+          type: type,
+          description: description,
+        });
+      }
 
       if (newCount >= tabLimit) {
         toast.error(
@@ -483,7 +496,7 @@ export default function StudentTestPage() {
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        handleViolation();
+        handleViolation("Tab switch detected", "Student switched tabs or minimized the browser during the test.");
       }
     };
 
@@ -491,7 +504,7 @@ export default function StudentTestPage() {
       // Small buffer to avoid firing on simple clicks that might blur temporarily
       setTimeout(() => {
         if (!document.hasFocus() && !submittedRef.current) {
-          handleViolation();
+          handleViolation("Window focus lost", "Student clicked outside the browser window or used Alt+Tab.");
         }
       }, 100);
     };
@@ -530,13 +543,21 @@ export default function StudentTestPage() {
 
     const handleFullscreenChange = () => {
       if (submittedRef.current) return;
-      if (!document.fullscreenElement) {
-        setIsFullscreen(false);
-        setTimeout(() => {
-          if (!submittedRef.current) requestFullscreen();
-        }, 500);
-      } else {
-        setIsFullscreen(true);
+      const isFull = !!document.fullscreenElement;
+      setIsFullscreen(isFull);
+      
+      if (!isFull && !submittedRef.current) {
+        // Record violation for exiting fullscreen
+        if (socketRef.current && user && currentTest) {
+          const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
+          sock.emit("violation", {
+            testId: currentTest.id,
+            studentId: user.id,
+            studentName: user.name,
+            type: "Fullscreen Exit",
+            description: "Student exited fullscreen mode during the test.",
+          });
+        }
       }
     };
 
@@ -1448,6 +1469,42 @@ export default function StudentTestPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ===== Mandatory Fullscreen Overlay ===== */}
+      <AnimatePresence>
+        {!isFullscreen && !submittedRef.current && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md flex items-center justify-center p-6 text-center"
+          >
+            <div className="max-w-md w-full animate-in fade-in zoom-in duration-300">
+              <div className="bg-red-500/10 border border-red-500/20 rounded-full w-20 h-20 flex items-center justify-center mx-auto mb-6">
+                <Shield className="w-10 h-10 text-red-500" />
+              </div>
+              <h2 className="text-2xl font-bold text-white mb-4">
+                Fullscreen Mode Required
+              </h2>
+              <p className="text-gray-400 mb-8 leading-relaxed">
+                To maintain test integrity, this exam must be taken in fullscreen mode. 
+                Exiting fullscreen is recorded as a violation.
+              </p>
+              <Button
+                size="lg"
+                onClick={requestFullscreen}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold h-14 rounded-xl shadow-xl shadow-blue-600/20 group"
+              >
+                Enter Fullscreen to Continue
+                <ChevronRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" />
+              </Button>
+              <p className="mt-6 text-xs text-gray-500">
+                Test ID: {currentTest.id} | Student: {user.name}
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
