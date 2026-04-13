@@ -40,7 +40,7 @@ interface SystemCheck {
 }
 
 export default function StudentSetupPage() {
-  const { currentTest, navigate, setTimeRemaining, resetTestState } =
+  const { currentTest, setCurrentTest, navigate, setTimeRemaining, resetTestState } =
     useAppStore();
   const [currentStep, setCurrentStep] = useState<SetupStep>(1);
   const [systemChecks, setSystemChecks] = useState<SystemCheck>({

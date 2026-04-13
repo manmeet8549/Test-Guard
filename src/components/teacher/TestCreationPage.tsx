@@ -451,7 +451,7 @@ export default function TestCreationPage() {
       initial="enter"
       animate="center"
       exit="exit"
-      transition={{ duration: 0.3, ease: "easeInOut" }}
+      transition={{ duration: 0.3, ease: "easeInOut" as any }}
     >
       <Card className="border-0 shadow-lg">
         <CardHeader className="bg-[#1A5F7A] text-white rounded-t-lg">
@@ -544,7 +544,7 @@ export default function TestCreationPage() {
       initial="enter"
       animate="center"
       exit="exit"
-      transition={{ duration: 0.3, ease: "easeInOut" }}
+      transition={{ duration: 0.3, ease: "easeInOut" as any }}
       className="space-y-4"
     >
       {/* Header */}
@@ -779,7 +779,7 @@ export default function TestCreationPage() {
       initial="enter"
       animate="center"
       exit="exit"
-      transition={{ duration: 0.3, ease: "easeInOut" }}
+      transition={{ duration: 0.3, ease: "easeInOut" as any }}
     >
       <Card className="border-0 shadow-lg">
         <CardHeader className="bg-[#1A5F7A] text-white rounded-t-lg">
@@ -990,7 +990,7 @@ export default function TestCreationPage() {
       initial="enter"
       animate="center"
       exit="exit"
-      transition={{ duration: 0.3, ease: "easeInOut" }}
+      transition={{ duration: 0.3, ease: "easeInOut" as any }}
       className="space-y-6"
     >
       {/* Test info summary */}

@@ -60,6 +60,7 @@ function QuestionNavButton({
   isMarked: boolean;
   isCurrent: boolean;
   onClick: () => void;
+  key?: string;
 }) {
   let bg = "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300";
   let ring = "ring-0";
@@ -147,7 +148,7 @@ export default function StudentTestPage() {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const cameraIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const screenIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const socketRef = useRef<unknown>(null);
+  const socketRef = useRef<any>(null);
 
   // Derived
   const questions: Question[] = currentTest?.questions || [];
@@ -165,7 +166,7 @@ export default function StudentTestPage() {
     if (!currentTest || !viewParams?.testId) {
       navigate("student-join");
     }
-  }, [currentTest, viewParams, navigate]);
+  }, [currentTest, viewParams?.testId, navigate]);
 
   // ===== Initialize Socket.io for chat + media =====
   useEffect(() => {
@@ -175,7 +176,7 @@ export default function StudentTestPage() {
     const initSocket = async () => {
       try {
         const socketIoClient = await import("socket.io-client");
-        const socket = socketIoClient.io("/?XTransformPort=3004", {
+        const socket = socketIoClient.io("http://localhost:3004", {
           transports: ["websocket", "polling"],
         });
         socketRef.current = socket;
@@ -253,14 +254,20 @@ export default function StudentTestPage() {
       // Set srcObject on the hidden capture video for frame extraction
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        videoRef.current.onloadedmetadata = () => {
+          videoRef.current?.play().catch(console.error);
+        };
       }
       // Also set on the PiP display video so student can see themselves
       // We use a setTimeout to let React render the PiP element first
       setCameraActive(true);
- // Set PiP video srcObject after React has rendered the PiP element
+      // Set PiP video srcObject after React has rendered the PiP element
       setTimeout(() => {
         if (pipVideoRef.current) {
           pipVideoRef.current.srcObject = stream;
+          pipVideoRef.current.onloadedmetadata = () => {
+            pipVideoRef.current?.play().catch(console.error);
+          };
         }
       }, 100);
 
@@ -278,8 +285,16 @@ export default function StudentTestPage() {
 
       cameraIntervalRef.current = setInterval(() => {
         if (!videoRef.current || !cameraStreamRef.current || !socketRef.current) return;
+        
+        // Ensure video is playing and has data
+        if (videoRef.current.readyState < 2) return; 
+
         ctx.drawImage(videoRef.current, 0, 0, 320, 240);
         const dataUrl = canvas.toDataURL("image/jpeg", 0.4);
+        
+        // Basic check to see if we're getting any data (black frames are very small)
+        // A black 320x240 JPEG is usually < 2000 chars.
+        
         const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
         sock.emit("media-frame", {
           studentId: user?.id,
@@ -308,6 +323,9 @@ export default function StudentTestPage() {
       screenStreamRef.current = stream;
       if (screenVideoRef.current) {
         screenVideoRef.current.srcObject = stream;
+        screenVideoRef.current.onloadedmetadata = () => {
+          screenVideoRef.current?.play().catch(console.error);
+        };
       }
       setScreenActive(true);
 
@@ -330,6 +348,10 @@ export default function StudentTestPage() {
 
       screenIntervalRef.current = setInterval(() => {
         if (!screenVideoRef.current || !screenStreamRef.current || !socketRef.current) return;
+        
+        // Ensure video is playing and has data
+        if (screenVideoRef.current.readyState < 2) return;
+
         ctx.drawImage(screenVideoRef.current, 0, 0, 1280, 720);
         const dataUrl = canvas.toDataURL("image/jpeg", 0.3);
         const sock = socketRef.current as { emit: (e: string, d: unknown) => void };
@@ -383,13 +405,13 @@ export default function StudentTestPage() {
 
   // Auto-start camera when test begins
   useEffect(() => {
-    if (currentTest && user && !submittedRef.current) {
+    if (currentTest && user && !submittedRef.current && !cameraActive && !screenActive) {
       startCamera();
       // Auto-start screen share
       startScreenShare();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTest?.id]);
+  }, [currentTest?.id, user?.id]);
 
   // ===== Timer =====
   useEffect(() => {
@@ -444,25 +466,42 @@ export default function StudentTestPage() {
 
   // ===== Anti-Cheating: Tab Switch Detection =====
   useEffect(() => {
-    const handleVisibilityChange = () => {
+    const handleViolation = () => {
       if (submittedRef.current) return;
-      if (document.hidden) {
-        const newCount = tabSwitchCount + 1;
-        incrementTabSwitch();
-        setShowTabWarning(true);
+      
+      const newCount = tabSwitchCount + 1;
+      incrementTabSwitch();
+      setShowTabWarning(true);
 
-        if (newCount >= tabLimit) {
-          toast.error(
-            `Tab switch limit reached (${tabLimit}/${tabLimit}). Auto-submitting your test...`
-          );
-          handleSubmitTest(true);
-        }
+      if (newCount >= tabLimit) {
+        toast.error(
+          `Tab switch limit reached (${tabLimit}/${tabLimit}). Auto-submitting your test...`
+        );
+        handleSubmitTest(true);
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        handleViolation();
+      }
+    };
+
+    const handleBlur = () => {
+      // Small buffer to avoid firing on simple clicks that might blur temporarily
+      setTimeout(() => {
+        if (!document.hasFocus() && !submittedRef.current) {
+          handleViolation();
+        }
+      }, 100);
+    };
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleBlur);
+    
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleBlur);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabSwitchCount, tabLimit, incrementTabSwitch]);
@@ -1049,8 +1088,21 @@ export default function StudentTestPage() {
       {/* ===== Hidden video elements for capturing streams ===== */}
       {/* CRITICAL: Do NOT use className="hidden" (display:none) — it prevents video frame decoding,
           causing canvas.drawImage() to produce black frames. Use off-screen positioning instead. */}
-      <video ref={videoRef} autoPlay playsInline muted style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '320px', height: '240px' }} />
-      <video ref={screenVideoRef} autoPlay playsInline muted style={{ position: 'fixed', top: '-10000px', left: '-10000px', width: '1280px', height: '720px' }} />
+      {/* Hidden videos for canvas frame capture (must be somewhat "visible" to render in some browsers) */}
+      <video 
+        ref={videoRef} 
+        autoPlay 
+        playsInline 
+        muted 
+        style={{ position: 'fixed', top: 0, left: 0, width: '1px', height: '1px', opacity: 0.01, pointerEvents: 'none', zIndex: -100 }} 
+      />
+      <video 
+        ref={screenVideoRef} 
+        autoPlay 
+        playsInline 
+        muted 
+        style={{ position: 'fixed', top: 0, left: 0, width: '1px', height: '1px', opacity: 0.01, pointerEvents: 'none', zIndex: -100 }} 
+      />
       <canvas ref={canvasRef} style={{ position: 'fixed', top: '-10000px', left: '-10000px' }} />
       <canvas ref={screenCanvasRef} style={{ position: 'fixed', top: '-10000px', left: '-10000px' }} />
 

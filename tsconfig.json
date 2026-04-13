@@ -27,7 +27,13 @@
       "@/*": [
         "./src/*"
       ]
-    }
+    },
+    "types": [
+      "estree-jsx",
+      "hast",
+      "mdast",
+      "unist"
+    ]
   },
   "include": [
     "next-env.d.ts",

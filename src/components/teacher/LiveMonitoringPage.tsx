@@ -77,7 +77,7 @@ const itemVariants = {
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.35, ease: "easeOut" },
+    transition: { duration: 0.35, ease: "easeOut" as any },
   },
 };
 
@@ -86,7 +86,7 @@ const slideInLeft = {
   visible: {
     opacity: 1,
     x: 0,
-    transition: { duration: 0.3, ease: "easeOut" },
+    transition: { duration: 0.3, ease: "easeOut" as any },
   },
 };
 
@@ -95,7 +95,7 @@ const slideInRight = {
   visible: {
     opacity: 1,
     x: 0,
-    transition: { duration: 0.3, ease: "easeOut" },
+    transition: { duration: 0.3, ease: "easeOut" as any },
   },
 };
 
@@ -408,7 +408,7 @@ export default function LiveMonitoringPage() {
   // ── Refs ───────────────────────────────────────────────────────
   const violationFeedRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
-  const socketRef = useRef<unknown>(null);
+  const socketRef = useRef<any>(null);
   // Direct DOM refs for frame images (avoids React re-renders on every frame)
   const cameraImgRefs = useRef<Record<string, HTMLImageElement | null>>({});
   const screenImgRefs = useRef<Record<string, HTMLImageElement | null>>({});
@@ -502,7 +502,7 @@ export default function LiveMonitoringPage() {
     const initSocket = async () => {
       try {
         // Dynamic import to avoid SSR issues
-        let io: (path: string, opts?: Record<string, unknown>) => unknown;
+        let io: (path: string, opts?: Record<string, unknown>) => any;
         try {
           const socketIoClient = await import("socket.io-client");
           io = socketIoClient.io;
@@ -512,7 +512,7 @@ export default function LiveMonitoringPage() {
           return;
         }
 
-        const socket = io("/?XTransformPort=3004", {
+        const socket = io("http://localhost:3004", {
           transports: ["websocket", "polling"],
         });
         socketRef.current = socket;
@@ -869,7 +869,6 @@ export default function LiveMonitoringPage() {
                 }`}
                 style={{
                   backgroundColor: isSelected ? PRIMARY_LIGHT : "transparent",
-                  ringColor: isSelected ? PRIMARY : undefined,
                 }}
               >
                   {/* Avatar */}
@@ -1068,7 +1067,6 @@ export default function LiveMonitoringPage() {
                   }`}
                   style={{
                     backgroundColor: "#1E293B",
-                    ringColor: isSelected ? PRIMARY : undefined,
                     boxShadow: isSelected ? `0 0 20px ${PRIMARY}40` : undefined,
                   }}
                 >

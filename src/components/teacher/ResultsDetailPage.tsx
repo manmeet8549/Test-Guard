@@ -105,7 +105,7 @@ const itemVariants = {
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.4, ease: "easeOut" },
+    transition: { duration: 0.4, ease: "easeOut" as any },
   },
 };
 
@@ -1010,7 +1010,7 @@ export default function ResultsDetailPage() {
                                               style={{ backgroundColor: getScoreBarColor(scorePercent) }}
                                               initial={{ width: 0 }}
                                               animate={{ width: `${scorePercent}%` }}
-                                              transition={{ duration: 0.6, ease: "easeOut" }}
+                                              transition={{ duration: 0.6, ease: "easeOut" as any }}
                                             />
                                           </div>
                                         </div>
@@ -1123,7 +1123,7 @@ export default function ResultsDetailPage() {
                                                   transition={{
                                                     duration: 0.5,
                                                     delay: idx * 0.05,
-                                                    ease: "easeOut",
+                                                    ease: "easeOut" as any,
                                                   }}
                                                 />
                                               </div>
@@ -1198,7 +1198,7 @@ export default function ResultsDetailPage() {
                                         transition={{
                                           duration: 0.5,
                                           delay: idx * 0.05,
-                                          ease: "easeOut",
+                                          ease: "easeOut" as any,
                                         }}
                                       />
                                     </div>
